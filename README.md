@@ -12,23 +12,32 @@ A Premiere Pro panel that lines up your **HD camera** footage, your **stickcam**
 
 ## What it syncs
 
-Everything is lined up against your **HD footage**, so you need at least one HD camera. The stickcam and the DVR are optional.
+**Any pilot, digital or analog, can sync their HD camera and their stickcam.** Analog pilots can add their goggles' DVR on top.
 
-| Camera | Examples | Needs |
-|---|---|---|
-| **HD camera** | DJI Action 2, GoPro, any camera on the quad | **Sound** |
-| **Stickcam** | Any camera filming your hands on the radio | **Sound** |
-| **Analog DVR** | Any analog DVR, NTSC or PAL, any framerate/resolution from any goggles| Betaflight's **ARMED** message in the **stock OSD font**, preset *Default* (see [OSD font](#osd-font)). Digital systems (DJI, Walksnail, HDZero) aren't supported. |
-
-## How it lines them up
-
-| Camera | Matched & Synced by |
+| Your footage | What FPV Sync does |
 |---|---|
-| **HD camera** | Motion, Sound matching, File numbers, Clock |
-| **Stickcam** | Sound matching , File numbers, Clock |
-| **Analog DVR** | the frame where **ARMED** appears, Motion, Sound matching with **goggles' mic** if yours records sound, File numbers, Clock |
+| **HD camera + stickcam** · digital or analog | Lines up the stickcam with the HD footage by sound, then lays out the picture-in-picture |
+| **HD camera + analog DVR** | Finds which DVR recording belongs to which flight and syncs it to the frame |
+| **HD camera + analog DVR + stickcam** | All of the above in one go |
+| **Analog DVR + stickcam** · no HD camera | Lines up the stickcam with the DVR, if your goggles record sound |
 
-When a flight has no ARMED (the recording started mid-flight) or its props can't be heard (wind, a loud spot), the extension falls back on the clocks and the motion in both videos, and marks the flight **check by eye** so you can look at it.
+- **HD camera:** DJI Action 2, GoPro, any camera on the quad.
+- **Stickcam:** any camera filming your hands on the radio.
+- **Analog DVR:** any analog goggles, NTSC or PAL.
+
+Digital goggles' own recordings (DJI, Walksnail, HDZero) aren't synced yet, but your HD and stickcam footage are.
+
+## How it works
+
+**Stickcam → sound matching.** The panel slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound: talking or clapping before takeoff will help it identify clips.
+
+**Analog DVR → a few signals combined:**
+- **ARMED:** the frame where Betaflight's ARMED message appears, lined up with the moment the props spin up in the HD sound. That's what syncs it to the frame. *Needs the stock OSD font, see [Analog OSD font](#analog-osd-font).*
+- **Motion:** how the picture moves, compared between the DVR and the HD clip. It finds which clips go together, double-checks syncs, and takes over when there's no ARMED or the props can't be heard.
+- **Clocks and file numbers:** the recording times and numbering in the files keep flights in order and pair them quickly.
+- **Goggles mic:** if your goggles record sound, it helps pair the flights too.
+
+A flight synced on weaker signals is marked **check by eye**, so you know to look at it.
 
 <p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: HD, stickcam and DVR footage side by side, each file with the steps that matched it"></p>
 
@@ -127,7 +136,7 @@ The stickcam is lined up by sound, so it helps if both cameras hear the same thi
 - **FPV Sync isn't under Window → Extensions** (Premiere's top menu bar): run `install.bat` again and restart Premiere.
 - **"python" or "ffmpeg" errors:** install them (see [What you need](#what-you-need)), run `install.bat` again, and restart the PC so the new PATH is picked up.
 - **A camera shows as "Unknown source":** its files have no camera name in them, as with stabilised exports. Just set its role like any other.
-- **No ARMED found on any DVR clip:** check that the ARMED message is on in your Betaflight OSD and that you fly the **stock OSD font** (preset **Default**, see [OSD font](#osd-font)): custom fonts aren't recognised.
+- **No ARMED found on any DVR clip:** check that the ARMED message is on in your Betaflight OSD and that you fly the **stock OSD font** (preset **Default**, see [OSD font](#analog-osd-font)): custom fonts aren't recognised.
 - **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check by eye** mark; sync them by hand or with **Sync**.
 - **Something else:** `%APPDATA%\Adobe\CEP\extensions\fpvsync\panel_log.txt` shows what the panel asked Premiere to do, and `timing_log.jsonl` next to it shows what each run did.
 
