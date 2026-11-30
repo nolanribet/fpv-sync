@@ -19,7 +19,7 @@ A Premiere Pro panel that lines up your **HD camera** footage, your **stickcam**
 | **HD camera + stickcam** · digital or analog | Lines up the stickcam with the HD footage by sound, then lays out the picture-in-picture |
 | **HD camera + analog DVR** | Finds which DVR recording belongs to which flight and syncs it to the frame |
 | **HD camera + analog DVR + stickcam** | All of the above in one go |
-| **Analog DVR + stickcam** · no HD camera | Lines up the stickcam with the DVR, if your goggles record sound |
+| **Analog DVR + stickcam** · no HD camera | Lines up the stickcam with the DVR, if your goggles record sound (microphone required) |
 
 - **HD camera:** DJI Action 2, GoPro, any camera on the quad.
 - **Stickcam:** any camera filming your hands on the radio.
