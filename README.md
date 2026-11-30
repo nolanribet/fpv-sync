@@ -86,7 +86,7 @@ Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Syn
    Every camera also gets a **Sound kept / Sound removed** button: it only decides whether that camera's sound stays in the timeline (the DVR's is removed by default). Matching uses the sound either way: if your goggles record through a mic, the panel notices it on its own and uses it to match the flights.
 4. Click **Start**.
 
-<p align="center"><img src="panel-cameras.png" width="480" alt="The cameras in the selection with their roles, and the PiP Layout settings with a box being dragged to a new spot"></p>
+<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a Sound kept / Sound removed button"></p>
 
 ### Match & Sync
 
@@ -102,17 +102,21 @@ For flights you've already paired by hand: drop each stickcam or DVR clip roughl
 
 Resizes the selected clips and moves them to their spot, all in one go. For each camera, pick **Unchanged**, **Fill frame**, **Fit frame** or a **Width** in pixels, and drag its box in the preview: it snaps to the corners, the middle of each edge, or the centre. By default the HD stays as it is and the DVR is 970 px wide whatever its resolution.
 
+<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Corner: HD unchanged, stickcam bottom-left cropped and turned 180°, DVR bottom-right 970 px wide"></p>
+
 **Crop & rotate** (per camera, off until you need it) opens a still of that camera's footage: drag the crop window on it and turn it a quarter at a time. Fit and Fill work on what's left after the crop, and a cropped box sits flush against its corner.
+
+<p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
 
 Save a layout as a **preset** (the ⋯ menu: Save as, Rename, Delete) to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized.
 
 Match & Sync and Sync have a **PiP Layout** tickbox that does the same right after syncing. The settings are shared and remembered.
 
-<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout: DVR bottom-right, stickcam bottom-left, 970 px wide"></p>
-
 ### While it runs
 
 The progress bar shows the percentage and the time so far. Below it, every file is listed in its column (one per kind of camera) with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes. The counters on top show how many were matched and synced, and how many have no match.
+
+<p align="center"><img src="panel-hover.png" width="480" alt="After a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
 
 **Click a file** to jump the playhead to it in the timeline. The other way round works too: select one clip in the timeline and its file is highlighted in the list.
 
