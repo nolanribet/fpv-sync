@@ -16,23 +16,31 @@ Everything is lined up against your **HD footage**, so you need at least one HD 
 
 | Camera | Examples | Needs |
 |---|---|---|
-| **HD camera** (the reference) | DJI Action 2, GoPro, any camera on the quad | **Sound**, to hear the props spin up |
+| **HD camera** | DJI Action 2, GoPro, any camera on the quad | **Sound** |
 | **Stickcam** | Any camera filming your hands on the radio | **Sound** |
-| **Analog DVR** | Any analog goggles, NTSC or PAL (tested on Orqa, Fatshark HDO2 and Skyzone) | Betaflight's **ARMED** message in the **stock OSD font**, preset *Default* (see [OSD font](#osd-font)). Digital systems (DJI, Walksnail, HDZero) aren't supported yet. |
+| **Analog DVR** | Any analog DVR, NTSC or PAL, any framerate/resolution from any goggles| Betaflight's **ARMED** message in the **stock OSD font**, preset *Default* (see [OSD font](#osd-font)). Digital systems (DJI, Walksnail, HDZero) aren't supported. |
 
 ## How it lines them up
 
-| Camera | Synced to the frame by | Paired with the right HD clip by |
-|---|---|---|
-| **HD camera** | it's the reference everything else is lined up to | — |
-| **Stickcam** | the **sound**: it slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam (talk, clap or snap your fingers before takeoff) | the same sound match, plus the **clock** once it has proven reliable |
-| **Analog DVR** | the frame where **ARMED** appears, matched to the moment the **props spin up** in the HD clip's sound (within a frame or two) | the cameras' **clocks**, the **motion** in both videos, the file numbers, and the **goggles' mic** if yours records sound |
+| Camera | Matched & Synced by |
+|---|---|
+| **HD camera** | Motion, Sound matching, File numbers, Clock |
+| **Stickcam** | Sound matching , File numbers, Clock |
+| **Analog DVR** | the frame where **ARMED** appears, Motion, Sound matching with **goggles' mic** if yours records sound, File numbers, Clock |
 
-**Clocks are only trusted once they prove themselves.** A clock can be years off or in the wrong time zone, that's fine as long as it keeps counting: the panel checks that the gap between two cameras' clocks stays the same from flight to flight. A clock that resets every time the camera powers on (some GoPros do) never passes that check and is simply ignored.
-
-When a flight has no ARMED (the recording started mid-flight) or its props can't be heard (wind, a loud spot), the panel falls back on the clocks and the motion in both videos, and marks the flight **check by eye** so you can look at it.
+When a flight has no ARMED (the recording started mid-flight) or its props can't be heard (wind, a loud spot), the extension falls back on the clocks and the motion in both videos, and marks the flight **check by eye** so you can look at it.
 
 <p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: HD, stickcam and DVR footage side by side, each file with the steps that matched it"></p>
+
+## Analog OSD font
+
+The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR picture, so your quad needs Betaflight's **stock OSD font**. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. Custom fonts and the other presets draw the letters differently, and arming won't be detected.
+
+<p align="center">
+  <img src="osd-font-default.png" width="430" alt="Betaflight Configurator, OSD Font Manager: font preset Default">
+  <img src="osd-dvr-example.jpg" width="380" alt="A DVR frame with Betaflight's stock OSD font (GPS coordinates hidden)">
+</p>
+<p align="center"><sub>Left: Betaflight Configurator → OSD → Font Manager, preset <b>Default</b>. Right: the stock font as it looks in the DVR recording.</sub></p>
 
 ## What you need
 
@@ -42,16 +50,6 @@ When a flight has no ARMED (the recording started mid-flight) or its props can't
 - Optional: an NVIDIA graphics card makes reading 4K footage faster. Without one it still works.
 
 Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggles shows ARMED, the panel learns how its DVR draws the OSD and remembers it.
-
-## OSD font
-
-The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR picture, so your quad needs Betaflight's **stock OSD font**. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. Custom fonts and the other presets draw the letters differently, and arming won't be detected.
-
-<p align="center">
-  <img src="osd-font-default.png" width="430" alt="Betaflight Configurator, OSD Font Manager: font preset Default">
-  <img src="osd-dvr-example.jpg" width="380" alt="A DVR frame with Betaflight's stock OSD font (GPS coordinates hidden)">
-</p>
-<p align="center"><sub>Left: Betaflight Configurator → OSD → Font Manager, preset <b>Default</b>. Right: the stock font as it looks in the DVR recording.</sub></p>
 
 ## Install
 
