@@ -144,7 +144,7 @@ def skip_now(path):
     return False
 
 
-DVR_MIC = set()           # DVR files whose audio is kept (goggles with a mic): their sound helps matching
+DVR_MIC = set()           # DVR files whose sound is checked for a goggles mic (the panel sends every DVR file)
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".bmp", ".gif", ".webp", ".exr", ".dpx")
 
 
@@ -219,7 +219,13 @@ def dvr_frames(path, start=0.0, dur=None, step=1, box=None):
     if dur:
         cmd += ["-t", f"{dur:.4f}"]
     sel = rf"select='not(mod(n\,{step}))'," if step > 1 else ""
-    cmd += ["-map", "0:v:0", "-vf", f"{sel}scale=1280:960,crop={bw}:{bh}:{bx}:{by},format=gray",
+    try:                                     # already 1280x960 (Orqa): crop straight away, no resize (same
+        ci = camera_infos([path])[path]      # pixels, ~35 % less ffmpeg time)
+        native = (ci.get("w"), ci.get("h")) == (1280, 960)
+    except Exception:
+        native = False
+    fit = "" if native else "scale=1280:960,"
+    cmd += ["-map", "0:v:0", "-vf", f"{sel}{fit}crop={bw}:{bh}:{bx}:{by},format=gray",
             "-fps_mode", "passthrough", "-f", "rawvideo", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     n, size = 0, bw * bh
@@ -295,14 +301,14 @@ def stretched(t_, sx):
 
 def is_orqa_dvr(path):
     try:
-        return camera_info(path).get("name") == "Orqa DVR"
+        return camera_infos([path])[path].get("name") == "Orqa DVR"
     except Exception:
         return False
 
 
 def dvr_kind(path):
     """A DVR model as far as the OSD goes: camera name, picture size and frame rate (PAL / NTSC)."""
-    ci = camera_info(path)
+    ci = camera_infos([path])[path]
     fps = ci.get("fps") or probe_fps(path)[0]
     return f"{ci.get('name') or '?'}|{ci.get('w')}x{ci.get('h')}@{int(round(fps))}"
 
@@ -621,7 +627,17 @@ def detect_disarms(path, step=3):
 
 
 # ------------------------------------------------------- prop-sound detector
+def has_audio(path):
+    """Does the file have a sound track? (stabilised exports and some cameras don't; cached)"""
+    try:
+        return bool(camera_infos([path])[path].get("audio", True))
+    except Exception:
+        return True
+
+
 def audio_envelope(path, sr=48000, block_ms=5, start=0.0, dur=None):
+    if not has_audio(path):                     # nothing to hear (and ffmpeg would fail)
+        return np.zeros(0), block_ms / 1000
     cmd = ["ffmpeg", "-v", "error"]
     if start > 0:
         cmd += ["-ss", f"{start:.3f}"]          # input seek: only reads that part of the file
@@ -742,8 +758,9 @@ EVENT = None                # panel jobs: per-file step events for the live file
 
 
 def ev(path, chip=None, state=None, text="", done=None):
-    """One step of one file for the panel: chip (step name) in state ok / bad / run, its text, and
-    when the file is finished, done = matched / nomatch / part (split-file continuation) / unread."""
+    """One step of one file for the panel: chip (step name) in state ok / bad / run / "" (neutral), its
+    text, and when the file is finished, done = matched / nomatch / part (split-file continuation) /
+    unread / alone (base footage nothing synced to: not a failure)."""
     if EVENT and path:
         EVENT("ev", {"p": path, "c": chip, "s": state, "t": text, "d": done})
 
@@ -752,14 +769,24 @@ def mmss(t):
     return f"{int(t // 60)}:{t % 60:04.1f}"
 
 
+LAST_FRAC = [0.0]
+
+
 def progress(fraction, label, eta=None):
     """fraction 0..1 of the current job, a label, and (when known) the seconds left"""
     fraction = max(0.0, min(1.0, fraction))
+    LAST_FRAC[0] = fraction
     if TIMING is not None:
         TIMING["progress"].append([round(time.time() - TIMING["t0"], 2), round(fraction, 4), label,
                                    None if eta is None else round(eta, 1)])
     if PROGRESS:
         PROGRESS(fraction, label, eta)
+
+
+def say(label):
+    """What the job is doing right now, on the progress bar (where the bar is): for steps deep inside
+    matching that have no fraction of their own, so the bar never shows a step that's over."""
+    progress(LAST_FRAC[0], label)
 
 
 def _timed(name, fn):
@@ -907,13 +934,53 @@ def _ckind(kind, path):
     return kind
 
 
+_MEM = {"data": None, "stamp": None, "path": None}
+
+
+def _cache_stamp():
+    try:
+        st = os.stat(CACHE)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _cache_data():
+    """The analysis cache, in memory (it used to be re-read for every lookup: 6.5 ms each, 400 s on a
+    big trip). Read from disk once, and again only if another process changed the file. Call under
+    _CACHE_LOCK."""
+    stamp = _cache_stamp()
+    if _MEM["data"] is None or _MEM["path"] != CACHE or stamp != _MEM["stamp"]:
+        try:
+            _MEM["data"] = json.load(open(CACHE))
+        except Exception:
+            if _MEM["data"] is None or _MEM["path"] != CACHE:
+                _MEM["data"] = {}
+        _MEM["stamp"], _MEM["path"] = stamp, CACHE
+    return _MEM["data"]
+
+
+def _cache_put(entries):
+    """Add entries and write the cache file (from memory, with whatever another process wrote merged in)."""
+    with _CACHE_LOCK:
+        data = _cache_data()
+        data.update(entries)
+        try:
+            tmp = CACHE + ".tmp"
+            json.dump(data, open(tmp, "w"), indent=1)
+            os.replace(tmp, CACHE)
+        except Exception:
+            pass
+        _MEM["stamp"] = _cache_stamp()
+
+
 def peek_cache(kind, path):
     kind = _ckind(kind, path)
     try:
         st = os.stat(path)
         key = f"{kind}|{os.path.abspath(path)}|{st.st_size}|{int(st.st_mtime)}"
         with _CACHE_LOCK:
-            return json.load(open(CACHE)).get(key)
+            return _cache_data().get(key)
     except Exception:
         return None
 
@@ -926,18 +993,7 @@ def cached(kind, path, fn):
     if hit is not None:
         return None if hit == NONE else hit
     value = fn()                                   # computed outside the lock (can take a while)
-    with _CACHE_LOCK:
-        try:
-            cache = json.load(open(CACHE))
-        except Exception:
-            cache = {}
-        cache[key] = NONE if value is None else value
-        try:
-            tmp = CACHE + ".tmp"
-            json.dump(cache, open(tmp, "w"), indent=1)
-            os.replace(tmp, CACHE)
-        except Exception:
-            pass
+    _cache_put({key: NONE if value is None else value})
     return value
 
 
@@ -1475,13 +1531,14 @@ def camera_info(path):
                 name = model if not make or model.lower().startswith(make.lower()) else f"{make} {model}"
         if not name and re.search(r"gopro", enc + vtags.get("handler_name", ""), re.I):
             name = "GoPro"
+        audio = any(s_.get("codec_type") == "audio" for s_ in j.get("streams", []))
         return {"name": name or "Unknown source", "id": ident, "w": v.get("width", 0), "h": v.get("height", 0),
-                "fps": round(fps, 3)}
+                "fps": round(fps, 3), "audio": audio}
     return f()
 
 
 _CAM = {}                      # cache key -> camera_info, in memory (the disk cache is one big JSON)
-_UNKNOWN_CAM = {"name": "Unknown source", "id": "", "w": 0, "h": 0, "fps": 0.0}
+_UNKNOWN_CAM = {"name": "Unknown source", "id": "", "w": 0, "h": 0, "fps": 0.0, "audio": True}
 
 
 def camera_infos(paths):
@@ -1492,16 +1549,13 @@ def camera_infos(paths):
     for p in dict.fromkeys(paths):
         try:
             st = os.stat(p)
-            keys[p] = f"cam1|{os.path.abspath(p)}|{st.st_size}|{int(st.st_mtime)}"
+            keys[p] = f"cam2|{os.path.abspath(p)}|{st.st_size}|{int(st.st_mtime)}"
         except OSError:
             pass
     missing = [p for p, k in keys.items() if k not in _CAM]
     if missing:
         with _CACHE_LOCK:
-            try:
-                disk = json.load(open(CACHE))
-            except Exception:
-                disk = {}
+            disk = _cache_data()
         for p in missing:
             if keys[p] in disk:
                 _CAM[keys[p]] = disk[keys[p]]
@@ -1510,24 +1564,14 @@ def camera_infos(paths):
             with concurrent.futures.ThreadPoolExecutor(8) as ex:
                 for p, info in zip(todo, ex.map(camera_info, todo)):
                     _CAM[keys[p]] = info
-            with _CACHE_LOCK:
-                try:
-                    cache = json.load(open(CACHE))
-                except Exception:
-                    cache = {}
-                cache.update({keys[p]: _CAM[keys[p]] for p in todo})
-                try:
-                    tmp = CACHE + ".tmp"
-                    json.dump(cache, open(tmp, "w"), indent=1)
-                    os.replace(tmp, CACHE)
-                except Exception:
-                    pass
+            _cache_put({keys[p]: _CAM[keys[p]] for p in todo})
     return {p: _CAM.get(keys.get(p), _UNKNOWN_CAM) for p in paths}
 
 
 def camera_groups(paths):
-    """Files grouped by the camera that recorded them and the resolution it recorded in (model + serial +
-    size; frame rates stay together): one role per group. A camera that flies in one resolution and films the sticks
+    """Files grouped by the kind of camera that recorded them and the resolution (model + size; frame
+    rates stay together, a DVR switches PAL/NTSC; several cameras of the same model, e.g. three Session 5s,
+    are one group): one role per group. A camera that flies in one resolution and films the sticks
     in another shows up as two groups. The folders are listed for the user to recognise them.
     [{"name", "key", "formats": ["2.7K 29.97p"], "folders": {folder name: [paths]}}]"""
     def fmt(c):
@@ -1540,8 +1584,10 @@ def camera_groups(paths):
     infos = camera_infos(paths)
     for p in paths:
         c = infos[p]
-        key = f"{c['name']}|{c['id']}|{c['w']}x{c['h']}"     # frame rate apart: a DVR switches PAL/NTSC
-        g = groups.setdefault(key, {"name": c["name"], "key": key, "formats": [], "folders": {}, "size": [c["w"], c["h"]]})
+        key = f"{c['name']}||{c['w']}x{c['h']}"         # model + size (not the serial), frame rates together
+        g = groups.setdefault(key, {"name": c["name"], "key": key, "formats": [], "folders": {}, "size": [c["w"], c["h"]],
+                                    "noaudio": 0})
+        g["noaudio"] += 0 if c.get("audio", True) else 1
         if fmt(c) not in g["formats"]:
             g["formats"].append(fmt(c))
         folder = os.path.basename(os.path.dirname(p)) or "(top)"
@@ -1622,7 +1668,16 @@ def known_roles(groups):
     """Role of each camera group as the user set it before ({key: role}); a camera seen for the first
     time has none: the user picks it in the panel (the tool doesn't guess)."""
     mem = load_roles()
-    return {g["key"]: mem.get(g["key"]) for g in groups}
+    out = {}
+    for g in groups:
+        role = mem.get(g["key"])
+        if role is None:                         # set before per camera serial ("model|serial|size"): the
+            name, _, size = g["key"].split("|")  # same model and size, if those all had the same role
+            old = {v for k, v in mem.items() if k.count("|") == 2 and k.split("|")[0] == name
+                   and k.split("|")[2] == size}
+            role = old.pop() if len(old) == 1 else None
+        out[g["key"]] = role
+    return out
 
 
 def _ts(ct):
@@ -1788,14 +1843,25 @@ def chrono_keys(dchains, achains, links):
     return T, sure
 
 
+_SIG_LOCKS, _SIG_LOCKS_LOCK = {}, threading.Lock()
+
+
 def motion_signal(path, start, dvr):
     """Frame-to-frame change over MOTION_DUR seconds, resampled to MOTION_HZ (cached on disk)."""
     os.makedirs(SIG_DIR, exist_ok=True)
     st = os.stat(path)
     key = os.path.join(SIG_DIR, f"{os.path.basename(path)}_{st.st_size}_{int(st.st_mtime)}_"
                                 f"{start:.3f}_{MOTION_DUR:g}.npy")
+    with _SIG_LOCKS_LOCK:
+        lk = _SIG_LOCKS.setdefault(key, threading.Lock())
+    with lk:
+        return _motion_signal(path, start, dvr, key)
+
+
+def _motion_signal(path, start, dvr, key):
     if os.path.exists(key):
         return np.load(key)
+    say(f"Comparing motion · {os.path.basename(path)}")
     w, h = (160, 120) if dvr else (160, 90)
     fr = _decode_small(path, start, MOTION_DUR + 1, w, h, gpu=not dvr)
     if dvr:
@@ -1900,6 +1966,50 @@ def motion_score(a, b, maxlag=int(0.4 * MOTION_HZ)):
 CLOCK_TOL = 2.5          # s; true pairs' clock gaps differ by well under this from flight to flight
 
 
+READ_AHEAD = True          # tests can turn it off
+READ_AHEAD_N = 2           # windows read before the decoding gets to them (each ~200 MB of 4K)
+
+
+class ReadAhead:
+    """Motion checks run one after another, and each one first waits for the drive, then for the GPU.
+    This lane works ahead in the background: it reads the next 4K windows' bytes into Windows' cache
+    (an ffmpeg pass that only reads, no decoding) and works out the DVR signals on the CPU, so the GPU
+    decodes from memory. At most READ_AHEAD_N windows ahead; the checks themselves don't change.
+    tasks: ("read", path, start, dur) or ("dvr", path, start). Call step() as each window starts."""
+
+    def __init__(self, tasks):
+        self.room = threading.Semaphore(READ_AHEAD_N)
+        self.t = threading.Thread(target=self._run, args=(tasks,), daemon=True)
+        if READ_AHEAD and tasks:
+            self.t.start()
+
+    def _run(self, tasks):
+        for task in tasks:
+            if stop_requested():
+                return
+            try:
+                if task[0] == "read":
+                    self.room.acquire()
+                    _, path, start, dur = task
+                    subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-i", path,
+                                    "-t", f"{dur:.3f}", "-map", "0:v:0", "-c", "copy", "-f", "null", "-"],
+                                   capture_output=True)
+                else:
+                    motion_signal(task[1], task[2], True)
+            except Exception:                    # only a head start: the check itself does it anyway
+                pass
+
+    def step(self):
+        self.room.release()
+
+    def finish(self):
+        """Let the lane run out (nothing left to wait for) and wait for its last DVR signals."""
+        for _ in range(64):
+            self.room.release()
+        if self.t.is_alive():
+            self.t.join()
+
+
 class LazyMotion:
     """Motion match of DVR i (from its ARMED) and HD prop start j, worked out the first time it's
     asked for: each signal costs a short 4K (or DVR) decode, and most pairs never need one."""
@@ -1917,6 +2027,29 @@ class LazyMotion:
             ch, t = self.D[i]
             self.sd[i] = motion_signal(ch[0], t + MOTION_T0, True)
         return self.sd[i]
+
+    def prefetch(self, ij):
+        """Work out the signals for these (i, j) pairs now, the lane reading ahead of the GPU."""
+        ij = [(i, j) for i, j in ij if (i, j) not in self.v]
+        tasks, seen = [], set()
+        for i, j in ij:
+            ch, t = self.A[j]
+            if j not in self.sa and ("a", j) not in seen:
+                seen.add(("a", j)); tasks.append(("read", ch[0], t + MOTION_T0, MOTION_DUR + 1))
+            ch, t = self.D[i]
+            if i not in self.sd and ("d", i) not in seen:
+                seen.add(("d", i)); tasks.append(("dvr", ch[0], t + MOTION_T0))
+        ra = ReadAhead(tasks)
+        done = set()
+        for i, j in ij:
+            if stop_requested():
+                break
+            if j not in done:
+                done.add(j)
+                if j not in self.sa:
+                    self.sig_a(j)
+                    ra.step()
+        ra.finish()
 
     def sig_a(self, j):
         if j not in self.sa:
@@ -2044,6 +2177,7 @@ def armed_near(path, t, win=2.5):
 def refine_by_motion(dvr_path, t_arm, act_path, t_guess, search=3.0):
     """Takeoff time in the HD recording from motion alone, around a clock-based guess."""
     ds = motion_signal(dvr_path, t_arm + MOTION_T0, True)
+    say(f"Fine-tuning by motion · {os.path.basename(act_path)}")
     start = max(0.0, t_guess + MOTION_T0 - search)
     fr = _decode_small(act_path, start, MOTION_DUR + 2 * search + 1, 160, 90, gpu=True)
     if len(fr) < 2:
@@ -2064,6 +2198,23 @@ def refine_by_motion(dvr_path, t_arm, act_path, t_guess, search=3.0):
 
 FIRST_LISTEN = 45          # s of HD audio read first: 95 % of 185 hand-synced takeoffs are in it (30 s: 84 %, lost Bando pairs)
 REUSE_75 = True            # tests set False to read as a first run would
+# Clock-guided listening: reading an HD clip's sound cold costs about 1 s per 15 s heard (the sound sits in
+# ~1300 small pieces between the video; reading it smarter doesn't help, reading less does). Once the
+# flights found so far agree on the gap between the DVR and HD clocks, an HD recording where the clock puts
+# a DVR's ARMED is only heard around that spot. Only when nothing else needs its first 45 s of sound (no
+# stickcam, no goggles mic). If that short listen hears no prop start there, the usual listen follows.
+GUIDE = True               # tests can turn it off
+LISTEN_ONLY_FREE = True    # listen further into free HD recordings only while a DVR flight is still unplaced
+GUIDE_MIN = 3              # flights (distinct DVR and HD recordings) that must agree on the clock gap
+GUIDE_WIN = 2.5            # s either side of the predicted prop start that are heard (and must hold it)
+HD_SOUND_NEEDED = [False]  # a stickcam or a goggles mic needs each HD recording's first 45 s anyway
+# Once the clocks agree, an HD recording that no DVR recording overlaps in time (from the files' own times
+# and lengths: nothing to read) has no flight to sync, so it isn't listened to; it is still placed by its
+# clock. If a DVR then stays unmatched, those recordings are listened to after all and matching runs again.
+NO_DVR_MARGIN = 60.0       # s of slack around each DVR recording when deciding an HD one has none
+GUIDE_WAIT = 20.0          # s a DVR waits for the HD side to reach its flight (a full ARMED scan costs more)
+NODVR = set()              # HD recordings not listened to in this round (no DVR recording at that time)
+HD_SKIP = [True]           # off for the second round
 
 
 def find_prop_starts(path, whole=True, first=75):
@@ -2337,7 +2488,7 @@ def prewarm_flights(groups, act, fd, prior_window):
                 if d not in heads:
                     continue
                 cost = dc.get(d["path"], 1.0)
-                begin("dvr", cost, f"DVR {os.path.basename(d['path'])}: finding ARMED")
+                begin("dvr", cost, f"Finding ARMED · {os.path.basename(d['path'])}")
                 try:
                     arm = cached(ARMED, d["path"], lambda: detect_armed(d["path"]))
                 except Exception:
@@ -2371,7 +2522,7 @@ def prewarm_flights(groups, act, fd, prior_window):
                 if stop_requested():
                     continue
                 cost = hc.get(x["path"], 0.1) * win_share
-                begin("hd", cost, f"HD {os.path.basename(x['path'])}: listening for the takeoff")
+                begin("hd", cost, f"Listening for the takeoff · {os.path.basename(x['path'])}")
                 try:
                     head_props(x["path"])
                 except Exception:
@@ -2391,6 +2542,104 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
     armed = lambda p: cached(ARMED, p, lambda: detect_armed(p))
     log(f"Reading {len(dvr_paths)} DVR and {len(act_paths)} HD files…")
     D, A = [], []                          # D: (chain, t_arm)  A: (chain, t_prop), one per prop start
+    guide_stats = {"guided": 0, "fallback": 0, "dvr": 0, "skipped": 0, "waited": 0.0}
+    hd_state = {"done": set(), "finished": False}      # HD recordings the HD side is through with
+    dvr_span = []                                      # every DVR file: (clock start, clock end)
+    for p_ in dvr_paths:
+        c_ = _clock(p_)
+        if c_ is not None:
+            dvr_span.append((c_, c_ + media_info(p_)[0]))
+    clocked_dvr = len(dvr_span) == len(dvr_paths)       # a DVR file without a clock could be anywhere
+
+    def hd_has_dvr(ch, g):
+        """Could a DVR recording have been running during this HD recording (clock gap g)?"""
+        ta = _clock(ch[0])
+        if ta is None or not clocked_dvr:
+            return True
+        a0, a1 = ta, ta + sum(media_info(p)[0] for p in ch)
+        return any(d0 - g - NO_DVR_MARGIN < a1 and d1 - g + NO_DVR_MARGIN > a0 for d0, d1 in dvr_span)
+
+    def hd_overlapping(ch, g):
+        """HD recordings this DVR recording overlaps in time (clock gap g)."""
+        td = _clock(ch[0])
+        if td is None:
+            return []
+        d0, d1 = td - g, td - g + media_info(ch[0])[0]
+        out_ = []
+        for ac in achains_pre:
+            ta = _clock(ac[0])
+            if ta is not None and ta < d1 + NO_DVR_MARGIN and ta + sum(media_info(p)[0] for p in ac) > d0 - NO_DVR_MARGIN:
+                out_.append(ac)
+        return out_
+
+    def clock_gap_now():
+        """The DVR/HD clock gap the flights found so far agree on, or None: every (DVR ARMED, HD prop
+        start) combination gives a gap; it counts when GUIDE_MIN distinct DVRs and HD recordings agree
+        within CLOCK_TOL and that group clearly beats any other (chance agreement)."""
+        ds = [(c, _clock(c[0]), t) for c, t in list(D)]
+        as_ = [(c, _clock(c[0]), t) for c, t in list(A)]
+        gaps = sorted((td + t - (ta + tp), id(dc), id(ac)) for dc, td, t in ds if td is not None
+                      for ac, ta, tp in as_ if ta is not None)
+        wins, lo = [], 0
+        for hi in range(len(gaps)):
+            while gaps[hi][0] - gaps[lo][0] > CLOCK_TOL:
+                lo += 1
+            grp = gaps[lo:hi + 1]
+            wins.append((min(len({g[1] for g in grp}), len({g[2] for g in grp})), gaps[lo][0], gaps[hi][0]))
+        if not wins:
+            return None
+        n, a0, a1 = max(wins)
+        mid = (a0 + a1) / 2
+        second = max([w[0] for w in wins if abs((w[1] + w[2]) / 2 - mid) > 2 * CLOCK_TOL] or [0])
+        if n >= GUIDE_MIN and n >= 2 * max(1, second):
+            return float(np.median([g[0] for g in gaps if a0 <= g[0] <= a1]))
+        return None
+
+    def guided_cues(ch):
+        """Prop starts heard where the clock puts a DVR's ARMED in this HD recording, or None (then the
+        usual listen)."""
+        if not GUIDE or HD_SOUND_NEEDED[0]:
+            return None
+        ta = _clock(ch[0])
+        if ta is None:
+            return None
+        g = clock_gap_now()
+        if g is None:
+            return None
+        dur = sum(media_info(p)[0] for p in ch)
+        want = sorted(td + t - g - ta for c, td, t in [(c, _clock(c[0]), t) for c, t in list(D)]
+                      if td is not None and 0 < td + t - g - ta < media_info(ch[0])[0] - 1)
+        if not want or dur <= 0:
+            return None
+        found = []
+        for w in want:
+            a0 = max(0.0, w - GUIDE_WIN)
+            ons = [t for t, _ in cached(f"{PROPS}@{a0:.1f}+{2 * GUIDE_WIN:g}", ch[0],
+                                        lambda: detect_prop_onsets(ch[0], start=a0, dur=2 * GUIDE_WIN))
+                   if abs(t - w) <= GUIDE_WIN]
+            if ons:
+                found.append(min(ons, key=lambda t: abs(t - w)))
+        return found or None
+
+    def guided_armed(ch):
+        """ARMED where the clock puts an HD prop start already heard in this DVR (the HD side ran ahead),
+        or None (then the usual scan from the start)."""
+        if not GUIDE:
+            return None
+        td = _clock(ch[0])
+        if td is None:
+            return None
+        g = clock_gap_now()
+        if g is None:
+            return None
+        dur = media_info(ch[0])[0]
+        want = sorted(ta + tp + g - td for c, ta, tp in [(c, _clock(c[0]), t) for c, t in list(A)]
+                      if ta is not None and 0 < ta + tp + g - td < dur - 1)
+        if not want:
+            return None
+        runs = armed_runs_in(ch[0], [(w - GUIDE_WIN, w + GUIDE_WIN) for w in want])
+        runs = [r_ for r_ in runs if any(abs(r_[0] - w) <= GUIDE_WIN for w in want)]
+        return min(runs, key=lambda r_: r_[0]) if runs else None
     no_arm = []                            # DVR recordings that never show ARMED (started mid-flight)
     quiet = []                             # HD recordings with no prop start in their first 75 s
     out = {}
@@ -2422,17 +2671,20 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
         e, left = time_left()
         progress(0.95 * e / max(1e-6, e + left), est["label"], left)
 
-    def tick(cost, side, label):
+    def tick(cost, side, label=None):
         with plock:
             est[side + "_done"] += cost
             est[side + "_cur"] = None
             est[side + "_end"] = time.time() - est["t0"]
-            est["label"] = label
+            other = "hd" if side == "dvr" else "dvr"
+            if est.get(other + "_cur") and est.get(other + "_label"):
+                est["label"] = est[other + "_label"]       # what's still being read
         report()
 
     def start(side, cost, label):
         with plock:
             est[side + "_cur"] = (time.time(), cost)
+            est[side + "_label"] = label
             est["label"] = label
 
     def ticker():                       # one cheap update a second, so the clock and estimate keep moving
@@ -2446,10 +2698,10 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
     def follower_ok(p, gap):               # starts within 15 s of the previous DVR ending: same flight,
         if gap <= SEAMLESS_S:              # unless it shows ARMED in its first minute; but a file the
             return True                    # DVR split on its own (no gap) is one recording, re-arm or not
-        start("dvr", 8.0, f"DVR {os.path.basename(p)}")
+        start("dvr", 8.0, f"Checking a split recording · {os.path.basename(p)}")
         res = not armed_early(p)
         credited.add(p)
-        tick(dvr_cost.get(p, 1.0), "dvr", f"DVR {os.path.basename(p)}")
+        tick(dvr_cost.get(p, 1.0), "dvr")
         return res
 
     def dvr_side():                        # mostly CPU: find ARMED, short DVR clips
@@ -2470,11 +2722,26 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                 SKIPPED_SEEN.add(ch[0])
                 ev(ch[0], done="skipped")
                 continue
-            start("dvr", sum(dvr_cost.get(p_, 1.0) for p_ in todo), f"DVR {os.path.basename(ch[0])}")
+            start("dvr", sum(dvr_cost.get(p_, 1.0) for p_ in todo), f"Finding ARMED · {os.path.basename(ch[0])}")
             ev(ch[0], "arm", "run", "finding ARMED")
             _abort.on = True
             try:
-                a = armed(ch[0])
+                a = guided_armed(ch)           # around where the clock puts a prop start already heard
+                if not a and GUIDE and not HD_SOUND_NEEDED[0]:
+                    g = clock_gap_now()
+                    if g is not None:              # the HD side is about to hear this flight: wait for it
+                        want = [ac for ac in hd_overlapping(ch, g) if id(ac) not in hd_state["done"]]
+                        t_w = time.time()
+                        while want and not hd_state["finished"] and time.time() - t_w < GUIDE_WAIT \
+                                and not stop_requested():
+                            time.sleep(0.2)
+                            want = [ac for ac in want if id(ac) not in hd_state["done"]]
+                        guide_stats["waited"] += time.time() - t_w
+                        a = guided_armed(ch)
+                if a:
+                    guide_stats["dvr"] += 1
+                else:
+                    a = armed(ch[0])
             except SkipFile:                # skipped while its scan ran
                 SKIPPED_SEEN.add(ch[0])
                 ev(ch[0], done="skipped")
@@ -2487,7 +2754,16 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
             else:
                 no_arm.append(ch)
                 ev(ch[0], "arm", "bad", "no ARMED")
-            tick(sum(dvr_cost.get(p_, 1.0) for p_ in todo), "dvr", f"DVR {os.path.basename(ch[0])}")
+            # goggles mic? Checked now, while the start of the file is still in memory from the scan (about
+            # 0.1 s; on its own it would be ~0.6 s). The first one found switches the HD side to hearing
+            # each recording's first 45 s, which the mic step needs.
+            if ch[0] in DVR_MIC and not stop_requested():
+                try:
+                    if dvr_mic(ch[0]):
+                        HD_SOUND_NEEDED[0] = True
+                except Exception:
+                    pass
+            tick(sum(dvr_cost.get(p_, 1.0) for p_ in todo), "dvr")
 
     def action_side():                     # mostly disk: audio + a short stretch of 4K per flight
         achains = achains_pre
@@ -2506,11 +2782,26 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                 SKIPPED_SEEN.add(ch[0])
                 ev(ch[0], done="skipped")
                 continue
-            start("hd", sum(hd_cost.get(p_, 1.0) for p_ in ch), f"HD {os.path.basename(ch[0])}")
+            start("hd", sum(hd_cost.get(p_, 1.0) for p_ in ch), f"Listening for the takeoff · {os.path.basename(ch[0])}")
+            if GUIDE and HD_SKIP[0] and not HD_SOUND_NEEDED[0]:
+                g = clock_gap_now()
+                if g is not None and not hd_has_dvr(ch, g):
+                    NODVR.add(ch[0])           # no flight to sync: placed by its clock, not listened to
+                    guide_stats["skipped"] += 1
+                    ev(ch[0], "arm", "ok", "no DVR then")
+                    hd_state["done"].add(id(ch))
+                    tick(sum(hd_cost.get(p_, 1.0) for p_ in ch), "hd")
+                    continue
             ev(ch[0], "arm", "run", "listening")
             _abort.on = True
             try:
-                cues = find_prop_starts(ch[0], whole=False, first=FIRST_LISTEN)
+                cues = guided_cues(ch)         # where the clock says the props start, if it can say
+                if cues:
+                    guide_stats["guided"] += 1
+                else:
+                    if cues is not None or (GUIDE and not HD_SOUND_NEEDED[0] and clock_gap_now() is not None):
+                        guide_stats["fallback"] += 1
+                    cues = find_prop_starts(ch[0], whole=False, first=FIRST_LISTEN)
             except SkipFile:                # skipped while it listened
                 SKIPPED_SEEN.add(ch[0])
                 ev(ch[0], done="skipped")
@@ -2523,8 +2814,9 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                 quiet.append(ch)           # nothing heard yet: listen harder only if the clocks can't help
             for t in cues:
                 A.append((ch, t))
+            hd_state["done"].add(id(ch))
             # a split file's continuation costs almost nothing; its head carries the work
-            tick(sum(hd_cost.get(p_, 1.0) for p_ in ch), "hd", f"HD {os.path.basename(ch[0])}")
+            tick(sum(hd_cost.get(p_, 1.0) for p_ in ch), "hd")
 
     errors = []
 
@@ -2534,12 +2826,18 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
         except Exception as e:             # re-raised below, in this thread
             errors.append(e)
 
+    def action_side_all():
+        try:
+            action_side()
+        finally:
+            hd_state["finished"] = True
+
     th = threading.Thread(target=guard, args=(dvr_side,), name="dvr")
     tk = threading.Thread(target=ticker, name="ticker", daemon=True)
     th.start()
     tk.start()
     try:
-        guard(action_side)
+        guard(action_side_all)
         th.join()
     finally:
         est["stop"] = True
@@ -2559,6 +2857,10 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
             SKIPPED_SEEN.add(ch[0])
             ev(ch[0], done="skipped")
     log(f"{len(dchains)} DVR recordings, {len(achains)} HD recordings (split files joined)")
+    if guide_stats["guided"] or guide_stats["dvr"] or guide_stats["skipped"]:
+        log(f"The clocks agreed early: {guide_stats['skipped']} HD recording(s) had no DVR at that time (not heard), "
+            f"{guide_stats['guided']} heard and {guide_stats['dvr']} DVR(s) scanned only around the predicted spot "
+            f"({guide_stats['fallback']} HD needed the full listen; DVR side waited {guide_stats['waited']:.0f} s)")
     progress(0.95, "Stopped: lining up what's analysed" if stop_requested() else "Matching flights", 1.0)
     M = LazyMotion(D, A)                   # motion compared only where it's needed
 
@@ -2623,7 +2925,7 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
             if i in used_d:
                 continue
             k_ = left.index(i)
-            progress(0.95 + 0.05 * (k_ / max(1, len(left))), f"Double-checking {os.path.basename(D[i][0][0])}",
+            progress(0.95 + 0.05 * (k_ / max(1, len(left))), f"Double-checking · {os.path.basename(D[i][0][0])}",
                      12.0 * (len(left) - k_))
             gs = gaps_for(i)
             # a) its first ARMED fits a free HD prop start we already heard
@@ -2751,11 +3053,20 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
 
     # HD recordings still free may have taken off after the first listen: hear the rest of their 75 s
     # (only these: the clock already placed the others)
-    if FIRST_LISTEN < 75 and groups and not stop_requested():
+    # Only while a DVR flight is still without its HD recording: a later takeoff is heard to pair it, and
+    # with every DVR placed there's nothing left for it to find.
+    free_dvr = [i for i in range(nd) if i not in {i_ for i_, _, _ in got}
+                and id(D[i][0]) not in {id(p["dvr"]) for p in extra}]
+    if FIRST_LISTEN < 75 and groups and not free_dvr and LISTEN_ONLY_FREE and not stop_requested():
+        n_free_a = len([c for c in achains if id(c) not in {chain_id(j) for _, j, _ in got}
+                        | {id(p["action"]) for p in extra}])
+        if n_free_a:
+            log(f"Every DVR flight is placed: not listening further into the {n_free_a} HD recording(s) left")
+    elif FIRST_LISTEN < 75 and groups and not stop_requested():
         taken_a = {chain_id(j) for _, j, _ in got} | {id(p["action"]) for p in extra}
         add = []
         for ch in achains:
-            if id(ch) in taken_a or skip_now(ch[0]):
+            if id(ch) in taken_a or skip_now(ch[0]) or ch[0] in NODVR:
                 continue
             have = [t for c_, t in A if c_ is ch]
             ev(ch[0], "more", "run", "Listening further")
@@ -2840,6 +3151,7 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
         got = sorted(got + filled)
 
     pairs = []
+    M.prefetch([(i, j) for i, j, _ in got])
     for i, j, how in got:
         pairs.append({"dvr": D[i][0], "t_arm": D[i][1], "action": A[j][0], "t_prop": A[j][1],
                       "score": round(float(M[i, j]), 2), "how": how})
@@ -2896,6 +3208,7 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
         if p["score"] >= WEAK_SCORE or p["how"].startswith("clock") or stop_requested():
             continue
         log(f"Weak match for {os.path.basename(p['dvr'][0])}: looking for another ARMED…")
+        say(f"Weak match: looking for another ARMED · {os.path.basename(p['dvr'][0])}")
         runs = cached(ARMED + "_all", p["dvr"][0], lambda: detect_armed_runs(p["dvr"][0]))
         cues = [t for ch, t in A if ch is p["action"]]
         best = (p["score"], p["t_arm"], p["t_prop"])
@@ -2909,16 +3222,24 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                     best = (sc, r[0], c)
         if best[1] != p["t_arm"] and best[0] >= p["score"] + 0.1:
             p.update(score=round(float(best[0]), 2), t_arm=best[1], t_prop=best[2], how="re-armed")
+    def weak_windows(p):
+        dpath, apath = p["dvr"][0], p["action"][0]
+        return [k for k in (0.0, 20.0, 40.0)
+                if not (p["t_arm"] + k + MOTION_T0 + MOTION_DUR + 1 > media_info(dpath)[0] or
+                        p["t_prop"] + k + MOTION_T0 + MOTION_DUR + 4 > media_info(apath)[0])]
+
+    weak = [p for p in pairs if p["how"].startswith("clock") and not p.get("aligned") and p["score"] < WEAK_SCORE]
+    ra = ReadAhead([t for p in weak for k in weak_windows(p) for t in (
+        ("dvr", p["dvr"][0], p["t_arm"] + k + MOTION_T0),
+        ("read", p["action"][0], max(0.0, p["t_prop"] + k + MOTION_T0 - 3.0), MOTION_DUR + 2 * 3.0 + 1))])
     for p in pairs:
         if not p["how"].startswith("clock") or p.get("aligned") or p["score"] >= WEAK_SCORE or stop_requested():
             continue
         dpath, apath = p["dvr"][0], p["action"][0]
         offs = []
-        for k in (0.0, 20.0, 40.0):
-            if p["t_arm"] + k + MOTION_T0 + MOTION_DUR + 1 > media_info(dpath)[0] or \
-                    p["t_prop"] + k + MOTION_T0 + MOTION_DUR + 4 > media_info(apath)[0]:
-                continue
+        for k in weak_windows(p):
             t_a, sc = refine_by_motion(dpath, p["t_arm"] + k, apath, p["t_prop"] + k)
+            ra.step()
             if sc >= 0.5:
                 offs.append(t_a - k)
         if len(offs) >= 2 and max(offs) - min(offs) <= 0.1:
@@ -2942,6 +3263,7 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
         if not free:
             continue
         log(f"No match for {os.path.basename(ch[0])}: looking for another ARMED…")
+        say(f"No match yet: looking for another ARMED · {os.path.basename(ch[0])}")
         runs = cached(ARMED + "_all", ch[0], lambda: detect_armed_runs(ch[0]))
         best = (WEAK_SCORE, None, None)
         for r in runs:
@@ -2961,14 +3283,14 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
     used_d = {id(p["dvr"]) for p in pairs}
     used_a = {id(p["action"]) for p in pairs}
     deaf = [ch for ch in achains if id(ch) not in used_a and not any(c_ is ch for c_, _ in A)
-            and media_info(ch[0])[0] >= MOTION_DUR + 4 and not skip_now(ch[0])]
+            and media_info(ch[0])[0] >= MOTION_DUR + 4 and not skip_now(ch[0]) and ch[0] not in NODVR]
     free = [ch for ch in dchains if id(ch) not in used_d and not skip_now(ch[0])]
     if deaf and free and not stop_requested():
         log(f"No prop sound in {len(deaf)} HD recording(s): lining them up with the free DVRs by motion")
         cand = []
         for k_, ch in enumerate(deaf):
             progress(0.96 + 0.03 * k_ / len(deaf),
-                     f"No prop sound in {os.path.basename(ch[0])}: lining it up by motion",
+                     f"No prop sound: lining it up by motion · {os.path.basename(ch[0])}",
                      2.5 * (len(deaf) - k_) + (2.0 * len(free) if k_ == 0 else 0))
             # a short stretch of motion fits many flights; two stretches 56 s apart that land on the
             # same DVR, 56 s apart there too, don't happen by chance
@@ -3003,7 +3325,14 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
     # mic is clearly sure and that recording is still free. The sync itself still comes from ARMED and
     # the prop start where the sound says they are, or from the sound when there's no ARMED there.
     if DVR_MIC and not stop_requested():
-        mic_d = [ch for ch in dchains if ch[0] in DVR_MIC and not is_skipped(ch[0])]
+        mic_d = []
+        for ch in dchains:
+            if ch[0] not in DVR_MIC or is_skipped(ch[0]):
+                continue
+            if dvr_mic(ch[0]):
+                mic_d.append(ch)
+            else:                                   # silence or analog noise: nothing to listen to
+                NO_MIC.add(ch[0])
         if mic_d:
             paired = {id(p["dvr"]): p for p in pairs}
             used_a = {id(p["action"]) for p in pairs}
@@ -3013,8 +3342,8 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                 p = paired.get(id(dch))
                 if (p and p["how"].startswith("clock")) or stop_requested():
                     continue                        # the clocks are trusted
-                progress(0.99, f"Goggles mic {os.path.basename(dch[0])}: listening", None)
-                ev(dch[0], "mic", "run", "mic sound")
+                progress(0.99, f"Listening to the goggles' mic · {os.path.basename(dch[0])}", None)
+                ev(dch[0], "mic", "run", "goggles mic")
                 S_ = sound_print(dch[0], STICK_LISTEN)
                 sc_ = []
                 for ach in free_a:
@@ -3022,14 +3351,12 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                     if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
                         sc_.append((r[1] * min(r[2], 3.0), ach, r))
                 if not sc_:
-                    ev(dch[0], "mic", "bad", "mic sound")
                     continue
                 _, ach, (lag, z, ratio) = max(sc_, key=lambda x: x[0])
                 if p and p["action"] is ach:
-                    ev(dch[0], "mic", "ok", "mic sound agrees")
+                    ev(dch[0], "mic", "ok", "goggles mic")
                     continue
                 if (p and not (z >= MIC_OVERRIDE_Z and ratio >= MIC_OVERRIDE_RATIO)) or id(ach) in used_a:
-                    ev(dch[0], "mic", "bad", "mic sound unsure")
                     continue
                 best = None                         # ARMED + prop start where the sound puts them
                 for c_, t_p in A:
@@ -3054,6 +3381,7 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
                         f"not {os.path.basename(p['action'][0])} (z {z:.0f})")
                 pairs.append(newp)
                 used_a.add(id(ach))
+                ev(dch[0], "mic", "ok", "goggles mic")
     pairs = [p for p in pairs if not is_skipped(p["dvr"][0]) and not is_skipped(p["action"][0])]
 
     # flying order: the HD footage leads; unmatched recordings slot in on the same timeline
@@ -3070,11 +3398,16 @@ def match_flights(dvr_paths, act_paths, log=print, order=None):
             ev(p["dvr"][0], "rescue", "ok", f"{p['how']} → {os.path.basename(p['action'][0])}")
         ev(p["dvr"][0], done="matched")
         ev(p["action"][0], "match", "ok", f"← {os.path.basename(p['dvr'][0])}", done="matched")
+    lone_hd = {id(c) for c in achains if id(c) not in ma}
     for c in [c for c in dchains if id(c) not in md] + [c for c in achains if id(c) not in ma]:
         if is_skipped(c[0]):
             SKIPPED_SEEN.add(c[0])
             ev(c[0], done="skipped")
-        elif c[0] not in UNREAD:
+        elif c[0] in UNREAD:
+            pass
+        elif id(c) in lone_hd:              # the base footage with no DVR: nothing failed (a stickcam may still come)
+            ev(c[0], "match", "", "no DVR", done="alone")
+        else:
             ev(c[0], "match", "bad", "no match", done="nomatch")
     return (pairs, sorted([c for c in dchains if id(c) not in md], key=when),
             sorted([c for c in achains if id(c) not in ma], key=when))
@@ -3091,10 +3424,52 @@ STICK_HD_LISTEN = 45.0       # s of each HD recording compared: its start, the p
                              # flight noise: 45 s scored better than 75 s on the Julian trip)
 STICK_LISTEN = 60.0          # s of each stickcam recording compared (claps are before takeoff; reading a
                              # whole clip means reading the whole file: 6.5 GB = +340 s on the Julian trip)
+# A DVR's sound is a goggles mic only if it moves: props, wind, voices make its level swing by 16-23 dB
+# over a minute. Goggles without a mic record near-silence (Orqa, ~-62 dB), loud analog hiss (Skyzone,
+# ~-3 dB) or a steady hum (Fatshark): all within 4 dB. Checked per file, from its first minute (the same
+# read the mic match uses), so a trip mixing goggles with and without a mic is fine.
+MIC_SPREAD_DB = 8.0          # level swing (10th to 90th percentile of 50 ms blocks) a mic shows
+MIC_SILENT_DB = -55.0        # quieter than this is silence, whatever it does
+NO_MIC = set()               # DVR files of this run whose kept audio had no mic sound (the panel says so)
+
+
+def dvr_mic(path):
+    """Is this DVR recording's sound a real mic (not silence or analog noise)? Cached per file."""
+    def f():
+        try:
+            with DISK:
+                raw = run_skippable(["ffmpeg", "-v", "error", "-i", path, "-t", f"{STICK_LISTEN:.3f}", "-map", "0:a:0",
+                                     "-ac", "1", "-ar", str(SND_SR), "-f", "s16le", "-"], path)
+        except SkipFile:
+            raise
+        except Exception:
+            return {"mic": False, "why": "no sound track"}
+        x = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
+        if len(x) < SND_SR:
+            return {"mic": False, "why": "no sound"}
+        if not os.path.exists(_sound_key(path, STICK_LISTEN)):          # the mic match reads this minute too
+            _save_sound(path, STICK_LISTEN, _sound_onsets(x, SND_SR))
+        n = SND_SR // 20
+        db = 10 * np.log10((x[: len(x) // n * n].reshape(-1, n) ** 2).mean(1) + 1e-12)
+        level, spread = float(np.median(db)), float(np.percentile(db, 90) - np.percentile(db, 10))
+        return {"mic": bool(level > MIC_SILENT_DB and spread >= MIC_SPREAD_DB),
+                "level": round(level, 1), "spread": round(spread, 1)}
+    got = cached("mic1", path, f)
+    return bool(got and got.get("mic"))
+
+
 MIC_OVERRIDE_Z = 12.0        # the goggles' mic overrides a motion-only pair only when this sure...
 MIC_OVERRIDE_RATIO = 2.0     # ... and its best HD recording beats the next best by this much
 STICK_MIN_Z = 8.0          # the best offset must stand out this far (z) from all the others...
 STICK_MIN_RATIO = 1.25       # ... and beat the next best offset (more than 1 s away) by this factor
+# The stickcam's clock helps only once it has proven itself: the sound pairs it is sure of must agree on
+# the gap between the two cameras' clocks. A clock that resets at every power-on (some GoPros go back to
+# 2013-01-01) gives a different gap every flight and is never used. The sync itself always comes from
+# the sound; the clock only says which HD recording a stickcam clip belongs to.
+STICK_CLOCK_SURE_Z, STICK_CLOCK_SURE_RATIO = 12.0, 2.0   # sound pairs this clear teach the clock gap
+STICK_CLOCK_MIN = 3          # this many of them must agree...
+STICK_CLOCK_TOL = 3.0        # ... within this many s
+STICK_WEAK_Z, STICK_WEAK_RATIO = 5.0, 1.1    # a weaker sound match, accepted when a proven clock agrees
 SND_SR, SND_HOP = 16000, 160  # sound print: 10 ms steps
 
 
@@ -3140,6 +3515,8 @@ def sound_print(path, dur=None):
     key = _sound_key(path, dur)
     if os.path.exists(key):
         return np.load(key)
+    if not has_audio(path):                     # no sound track: nothing to line up by sound
+        return np.zeros(0, np.float32)
     cmd = ["ffmpeg", "-v", "error", "-i", path] + (["-t", f"{dur:.3f}"] if dur else [])
     with DISK:
         raw = run(cmd + ["-map", "0:a:0", "-ac", "1", "-ar", str(SND_SR), "-f", "s16le", "-"])
@@ -3178,7 +3555,17 @@ def match_stickcams(stick_chains, hd_chains, log=print):
         return [], list(stick_chains)
     log(f"Stickcam: comparing the sound of {len(stick_chains)} stickcam and {len(hd_chains)} HD recordings")
     H = [sound_print(ch[0], STICK_HD_LISTEN) for ch in hd_chains]
-    cands = []
+    cands, weak, later = [], [], []
+
+    def score(i, S):
+        mine, low = [], []
+        for j, h in enumerate(H):
+            r = sound_offset(h, S)
+            if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
+                mine.append((r[1] * min(r[2], 3.0), i, j, r))
+            elif r and r[1] >= STICK_WEAK_Z and r[2] >= STICK_WEAK_RATIO:
+                low.append((r[1] * min(r[2], 3.0), i, j, r))         # only if a proven clock agrees
+        return mine, low
     for sc in stick_chains:
         for p_ in sc[1:]:
             ev(p_, "arm", "ok", f"continues {os.path.basename(sc[0])}", done="part")
@@ -3192,26 +3579,38 @@ def match_stickcams(stick_chains, hd_chains, log=print):
             SKIPPED_SEEN.add(sc[0])
             ev(sc[0], done="skipped")
             continue
-        progress(0.95 + 0.04 * i / len(stick_chains), f"Stickcam {os.path.basename(sc[0])}: listening")
+        progress(0.95 + 0.04 * i / len(stick_chains), f"Matching the stickcam's sound · {os.path.basename(sc[0])}")
         ev(sc[0], "arm", "run", "listening")
-        for dur in (STICK_LISTEN, None):         # its start; all of it only if the start matched nothing
-            S = sound_print(sc[0], dur)
-            mine = []
-            for j, h in enumerate(H):
-                r = sound_offset(h, S)
-                if r and r[1] >= STICK_MIN_Z and r[2] >= STICK_MIN_RATIO:
-                    mine.append((r[1] * min(r[2], 3.0), i, j, r))
-            if mine or len(S) < STICK_LISTEN * 100 - 50:    # found, or that already was the whole clip
-                break
+        S = sound_print(sc[0], STICK_LISTEN)       # its first minute (the claps are before takeoff)
+        mine, low = score(i, S)
         cands += mine
+        weak += low
+        if not mine and len(S) >= STICK_LISTEN * 100 - 50:
+            later.append(i)                        # longer than that, nothing yet: maybe the whole clip
+    if later and not stop_requested():
+        _, covered, _ = stick_clock_model(stick_chains, hd_chains, cands)
+        for i in later:
+            if stop_requested():
+                break
+            if covered(i) is False:                # a proven clock: no HD recording was running then
+                ev(stick_chains[i][0], "arm", "bad", "no HD at that time")
+                log(f"{os.path.basename(stick_chains[i][0])}: no HD recording at that time (clock): not read further")
+                continue
+            S = sound_print(stick_chains[i][0], None)
+            mine, low = score(i, S)
+            cands += mine
+            weak += low
+    cands = stick_clock(stick_chains, hd_chains, cands, weak, log)
     pairs, used_s, used_h = [], set(), set()
-    for _, i, j, (lag, z, ratio) in sorted(cands, key=lambda c: -c[0]):
+    for _, i, j, (lag, z, ratio), *clk in sorted(cands, key=lambda c: -c[0]):
         if i in used_s or j in used_h:
             continue
         used_s.add(i)
         used_h.add(j)
-        pairs.append({"stick": stick_chains[i], "action": hd_chains[j], "lag": lag, "z": z, "ratio": ratio})
-        ev(stick_chains[i][0], "arm", "ok", f"sound → {os.path.basename(hd_chains[j][0])}", done="matched")
+        pairs.append({"stick": stick_chains[i], "action": hd_chains[j], "lag": lag, "z": z, "ratio": ratio,
+                      "clock": bool(clk and clk[0])})
+        ev(stick_chains[i][0], "arm", "ok", f"{'sound + clock' if clk and clk[0] else 'sound'} → "
+           f"{os.path.basename(hd_chains[j][0])}", done="matched")
     for i, sc in enumerate(stick_chains):
         if i not in used_s and sc[0] not in UNREAD and sc[0] not in SKIPPED_SEEN:
             ev(sc[0], "arm", "bad", "no sound match", done="nomatch")
@@ -3219,18 +3618,238 @@ def match_stickcams(stick_chains, hd_chains, log=print):
     return pairs, [ch for i, ch in enumerate(stick_chains) if i not in used_s]
 
 
+def stick_clock_model(stick_chains, hd_chains, cands, log=None):
+    """The stickcam clock, if it has proven itself (per stickcam / HD camera): the sure sound pairs must
+    agree on the gap between the two clocks. Returns (agrees(i, j, lag) -> True / False / None,
+    covered(i) -> True / False / None: could an HD recording have been running during stickcam clip i)."""
+    infos = camera_infos([ch[0] for ch in stick_chains + hd_chains])
+    dev = lambda ch: f"{infos[ch[0]].get('name')}|{infos[ch[0]].get('id')}"
+    # raw camera times, whatever the date (a DJI stuck in 2000 still counts): only the agreement below decides
+    raw = lambda p: _ts(media_info(p)[1])
+    cs = [raw(ch[0]) for ch in stick_chains]
+    chd = [raw(ch[0]) for ch in hd_chains]
+    sdev = [dev(ch) for ch in stick_chains]
+    hdev = [dev(ch) for ch in hd_chains]
+    key = lambda i, j: (sdev[i], hdev[j])
+    gap = lambda i, j, lag: None if cs[i] is None or chd[j] is None else cs[i] - chd[j] + lag
+    sure = lambda r: r[1] >= STICK_CLOCK_SURE_Z and r[2] >= STICK_CLOCK_SURE_RATIO
+    votes = {}
+    for _, i, j, r in cands:
+        g = gap(i, j, r[0])
+        if g is not None and sure(r):
+            votes.setdefault(key(i, j), []).append(g)
+    proven = {}                                   # camera pair -> the clock gaps its sure pairs agree on
+    for k, gs in votes.items():
+        gs.sort()
+        groups, cur = [], [gs[0]]
+        for g in gs[1:]:
+            if g - cur[0] <= STICK_CLOCK_TOL:
+                cur.append(g)
+            else:
+                groups.append(cur)
+                cur = [g]
+        groups.append(cur)
+        good = [gr for gr in groups if len(gr) >= STICK_CLOCK_MIN]
+        if good:
+            proven[k] = [float(np.median(gr)) for gr in good]
+            if log:
+                log(f"Stickcam: its clock agrees on {sum(map(len, good))} of {len(gs)} sure sound pairs: "
+                    "it helps pick the HD clip")
+    if log and votes and not proven:
+        log("Stickcam: the clocks don't agree from clip to clip (one resets or isn't set): sound only")
+
+    def agrees(i, j, lag):
+        k = key(i, j)
+        g = gap(i, j, lag)
+        if k not in proven or g is None:
+            return None                           # no proven clock: sound only
+        return any(abs(g - p) <= STICK_CLOCK_TOL for p in proven[k])
+
+    clen = lambda ch: sum(media_info(p)[0] for p in ch)
+
+    def covered(i):
+        if cs[i] is None:
+            return None
+        s0, s1 = cs[i], cs[i] + clen(stick_chains[i])
+        known = False
+        for j in range(len(hd_chains)):
+            k = key(i, j)
+            if k not in proven or chd[j] is None:
+                continue
+            known = True
+            for g in proven[k]:                   # the HD recording in the stickcam's clock
+                h0 = chd[j] + g
+                if min(s1, h0 + clen(hd_chains[j])) > max(s0, h0) - 30:
+                    return True
+        return False if known else None
+
+    return agrees, covered, sure
+
+
+def stick_clock(stick_chains, hd_chains, cands, weak, log=print):
+    """Candidates come back as (score, i, j, r, agrees): sound matches that disagree with a proven clock
+    are dropped (unless the sound is very sure), ties go to the one that agrees, and a weaker sound match
+    that agrees is accepted."""
+    agrees, _, sure = stick_clock_model(stick_chains, hd_chains, cands, log)
+    out = []
+    for sc_, i, j, r in cands:
+        a = agrees(i, j, r[0])
+        if a is False and not sure(r):
+            continue                              # the clock says it's another flight's recording
+        out.append((sc_ * (1.5 if a else 1.0), i, j, r, bool(a)))
+    for sc_, i, j, r in weak:
+        if agrees(i, j, r[0]):
+            out.append((sc_, i, j, r, True))
+    return out
+
+
+def plan_dvr_stick(fps, dvr_paths, stick_paths, other_paths, gap_s=30.0, log=print):
+    """No HD footage: the DVR is the main picture and each stickcam clip is lined up with it by the
+    goggles' mic (only DVRs whose audio was kept and holds real mic sound). No ARMED scan: without HD
+    there is no prop start to line it up with. Same placements / report shape as plan_layout."""
+    fd = 1 / fps
+    dch = chain_files(dvr_paths, SEAMLESS_S)         # only what the DVR split itself (no ARMED to tell flights apart)
+    sch = chain_files(list(stick_paths), 3)
+    for ch in dch + sch:
+        for p_ in ch[1:]:
+            ev(p_, "arm", "ok", f"continues {os.path.basename(ch[0])}", done="part")
+    log(f"No HD footage: lining up {len(sch)} stickcam and {len(dch)} DVR recordings by the goggles' mic")
+    usable = []
+    for k, ch in enumerate(dch):
+        if stop_requested():
+            break
+        progress(0.1 + 0.4 * k / max(1, len(dch)), f"Listening to the goggles' mic · {os.path.basename(ch[0])}")
+        if is_skipped(ch[0]):
+            SKIPPED_SEEN.add(ch[0])
+            ev(ch[0], done="skipped")
+            continue
+        if ch[0] not in DVR_MIC:
+            ev(ch[0], "mic", "bad", "audio removed")
+            continue
+        ev(ch[0], "mic", "run", "listening")
+        if dvr_mic(ch[0]):
+            usable.append(ch)
+            ev(ch[0], "mic", "ok", "goggles mic")
+        else:
+            NO_MIC.add(ch[0])                       # no chip: the DVR (the base here) just has nothing to listen to
+    pairs = []
+    if not usable:
+        log("No DVR recording has goggles-mic sound: the stickcam clips have nothing to be lined up with")
+    else:
+        D = {id(ch): sound_print(ch[0], STICK_LISTEN) for ch in usable}
+        cands = []
+        for k, sc in enumerate(sch):
+            if stop_requested():
+                break
+            if is_skipped(sc[0]):
+                SKIPPED_SEEN.add(sc[0])
+                ev(sc[0], done="skipped")
+                continue
+            progress(0.5 + 0.45 * k / max(1, len(sch)), f"Matching the stickcam's sound · {os.path.basename(sc[0])}")
+            ev(sc[0], "arm", "run", "listening")
+            S_ = sound_print(sc[0], None)
+            for ch in usable:
+                m = sound_offset(D[id(ch)], S_)
+                if m and m[1] >= MIC_OVERRIDE_Z and m[2] >= MIC_OVERRIDE_RATIO:   # stricter than with HD: no clock
+                    cands.append((m[1] * min(m[2], 3.0), ch, sc, m))
+        used = set()
+        for _, ch, sc, (lag, z, ratio) in sorted(cands, key=lambda c: -c[0]):
+            if id(ch) in used or id(sc) in used:
+                continue
+            used.update((id(ch), id(sc)))
+            pairs.append((ch, sc, lag, z))
+            ev(ch[0], "mic", "ok", f"mic → {os.path.basename(sc[0])}", done="matched")
+            ev(sc[0], "arm", "ok", f"sound → {os.path.basename(ch[0])}", done="matched")
+    paired = {id(x) for ch, sc, _, _ in pairs for x in (ch, sc)}
+    for ch in dch + sch:
+        if id(ch) not in paired and ch[0] not in SKIPPED_SEEN:
+            if ch in dch:                   # the DVR is the base here: no stickcam with it isn't a failure
+                ev(ch[0], "match", "", "no stickcam", done="alone")
+            else:
+                ev(ch[0], "match", "bad", "no match", done="nomatch")
+    nframes = lambda p: int(math.ceil(media_info(p)[0] * fps))
+    chain_len = lambda ch: sum(nframes(p) for p in ch)
+    gap = int(round(gap_s * fps))
+    placements, report, cursor = [], [], 0
+
+    def put(chain, track, start):
+        at = start
+        for k, p in enumerate(chain):
+            placements.append({"path": p, "track": track, "start": start, "after_previous": k > 0,
+                               "length": nframes(p), "est_start": at})
+            at += nframes(p)
+    order = lambda ch: (_ts(media_info(ch[0])[1]) or 0, file_number(ch[0]))
+    for ch, sc, lag, z in sorted(pairs, key=lambda x: order(x[0])):
+        srel = int(round(-lag / fd))                  # stick time = DVR time + lag
+        lo, hi = min(0, srel), max(chain_len(ch), srel + chain_len(sc))
+        base = cursor - lo
+        put(ch, 1, base)
+        put(sc, 2, base + srel)
+        report.append({"stick": os.path.basename(sc[0]), "action": os.path.basename(ch[0]), "stick_path": sc[0],
+                       "action_path": ch[0], "kind": "stick", "how": "goggles mic", "score": round(z, 1),
+                       "start": base + srel, "no_hd": True})
+        cursor = base + hi + gap
+    for ch in sorted([c for c in dch if id(c) not in paired], key=order) + [c for c in sch if id(c) not in paired]:
+        stick = ch in sch
+        put(ch, 2 if stick else 1, cursor)
+        report.append({("stick" if stick else "dvr"): os.path.basename(ch[0]), ("stick_path" if stick else "path"): ch[0],
+                       "kind": "stick" if stick else "DVR", "how": "no match", "start": cursor,
+                       "skipped": is_skipped(ch[0])} | ({"path": ch[0]} if stick else {}))
+        cursor += chain_len(ch) + gap
+    for p in sorted(other_paths, key=os.path.basename):
+        put([p], 1, cursor)
+        report.append({"action": os.path.basename(p), "path": p, "how": "no match", "kind": "other", "start": cursor})
+        cursor += nframes(p) + gap
+    log(f"{len(pairs)} stickcam clip(s) lined up with their DVR by the goggles' mic; "
+        f"{len(dch) + len(sch) - 2 * len(pairs)} left in recording order")
+    return placements, report
+
+
+def hd_recordings(act_paths, log, order):
+    """No DVR (HD + stickcam): the HD files joined into recordings and put in recording order, nothing
+    listened to (the stickcam reads the HD sound itself). Returns the HD chains, all unmatched."""
+    achains = chain_files(act_paths, 3)
+    log(f"No DVR: {len(achains)} HD recordings, lined up with the stickcam by sound only (no prop listening)")
+    for ch in achains:
+        for p_ in ch[1:]:
+            ev(p_, "arm", "ok", f"continues {os.path.basename(ch[0])}", done="part")
+        if is_skipped(ch[0]):
+            SKIPPED_SEEN.add(ch[0])
+            ev(ch[0], done="skipped")
+    order.update(chrono_keys([], achains, [])[0])
+    return achains
+
+
 def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=print, stick_paths=()):
     """Timeline plan: each HD flight on V1 with its DVR synced on V2 (and its stickcam above), gap_s
     apart; everything unmatched afterwards. Placements: {path, track (1-based video track), start (frames)}.
     'after_previous' marks a split file that goes right after the previous clip on its track."""
+    HD_SOUND_NEEDED[0] = bool(stick_paths)       # a goggles mic found on a DVR file switches it on (dvr side)
+    if not act_paths and dvr_paths and stick_paths:      # no HD: DVR + stickcam by the goggles' mic
+        return plan_dvr_stick(fps, dvr_paths, stick_paths, other_paths, gap_s, log)
     fd = 1 / fps
     T = {}
-    for _round in range(4):
-        pairs, lone_d, lone_a = match_flights(dvr_paths, act_paths, log, order=T)
+    NODVR.clear()
+    HD_SKIP[0] = True
+    second = False
+    for _round in range(5):
+        if dvr_paths:
+            pairs, lone_d, lone_a = match_flights(dvr_paths, act_paths, log, order=T)
+        else:                                    # no DVR: no ARMED to line prop starts up with, so the HD
+            pairs, lone_d, lone_a = [], [], hd_recordings(act_paths, log, T)   # footage isn't listened to
         hd_chains = [c for c in {id(c): c for c in [p["action"] for p in pairs] + list(lone_a)}.values()
                      if not skip_now(c[0])]          # a skipped HD clip gets no stickcam either
         sticks, lone_s = match_stickcams(chain_files(list(stick_paths), 3), hd_chains, log) if stick_paths else ([], [])
         back = [x for x in SKIPPED_SEEN if not is_skipped(x)]       # un-skipped while it ran: again, with them
+        armed_lone = [c for c in lone_d if (peek_cache(ARMED, c[0]) or NONE) != NONE]
+        if NODVR and armed_lone and not second and not stop_requested():
+            second = True                        # the clock may be wrong there: hear the skipped ones after all
+            log(f"{len(armed_lone)} DVR recording(s) unmatched: listening to the {len(NODVR)} HD recording(s) "
+                "left out for having no DVR at that time")
+            NODVR.clear()
+            HD_SKIP[0] = False
+            T = {}
+            continue
         if not back or stop_requested():
             break
         log(f"Processing again: {', '.join(os.path.basename(x) for x in back)}")
@@ -3243,7 +3862,11 @@ def plan_layout(fps, dvr_paths, act_paths, other_paths, gap_s=30.0, lead=1, log=
         if id(sp["action"]) in with_dvr:
             ev(hd, "stick", "ok", f"← {st_name}")
         else:                                    # no DVR, but a stickcam: not "no match" any more
-            ev(hd, "match", "ok", f"← {st_name}", done="matched")
+            ev(hd, "match" if dvr_paths else "arm", "ok", f"← {st_name}", done="matched")
+    if not dvr_paths:                            # HD + stickcam only: the HD clips no stickcam matched
+        for ch in lone_a:
+            if id(ch) not in stick_of and ch[0] not in SKIPPED_SEEN and ch[0] not in UNREAD:
+                ev(ch[0], "arm", "", "no stickcam", done="alone")    # the base footage: nothing failed
     nframes = lambda p: int(math.ceil(media_info(p)[0] * fps))
     chain_len = lambda ch: sum(nframes(p) for p in ch)
     gap = int(round(gap_s * fps))
@@ -3331,13 +3954,41 @@ TIMED_STEPS = ["detect_armed_runs", "detect_prop_onsets", "motion_signal", "refi
                "media_info", "audio_envelope", "_decode_small"]
 
 
+class _WholeLines:
+    """stdout for panel jobs: only whole lines go out. The DVR and HD sides print at the same time, and print()
+    writes the text and the line break separately, so two lines could be spliced into one ("DVR 16/28: …@@ev {…}")
+    and the panel, reading line by line, would miss that event (a chip left on "listening")."""
+
+    def __init__(self, raw):
+        self.raw, self.lock, self.part = raw, threading.Lock(), threading.local()
+
+    def write(self, s):
+        text = getattr(self.part, "s", "") + s
+        *whole, rest = text.split("\n")
+        self.part.s = rest                       # this thread's unfinished line waits for its line break
+        if whole:
+            with self.lock:
+                self.raw.write("".join(line + "\n" for line in whole))
+                self.raw.flush()
+        return len(s)
+
+    def flush(self):
+        pass
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)
+
+
 def process_job(job_path, out_path):
     global TIMING, STOP_FILE
+    if not isinstance(sys.stdout, _WholeLines):
+        sys.stdout = _WholeLines(sys.stdout)
     job = json.load(open(job_path, encoding="utf-8"))
     STOP_FILE = os.path.join(os.path.dirname(os.path.abspath(job_path)), "stop")
     global SKIP_FILE
     SKIP_FILE = os.path.join(os.path.dirname(os.path.abspath(job_path)), "skip.json")
     SKIPPED_SEEN.clear()
+    NO_MIC.clear()
     DVR_MIC.clear()
     DVR_MIC.update(job.get("dvr_audio") or [])
     if job.get("paths"):                             # still images are never part of a run
@@ -3347,6 +3998,9 @@ def process_job(job_path, out_path):
         ensure_ffmpeg()
     except RuntimeError as e:                          # the panel shows this message as it is
         json.dump({"error": str(e)}, open(out_path, "w", encoding="utf-8"))
+        return
+    if job.get("mode") == "check":                  # the panel, on opening: Python and ffmpeg are there
+        json.dump({"ok": True}, open(out_path, "w", encoding="utf-8"))
         return
     if job.get("mode") == "estimate":
         try:
@@ -3367,7 +4021,8 @@ def process_job(job_path, out_path):
             res = {"groups": [{"key": g["key"], "name": g["name"], "formats": g["formats"],
                                "clips": sum(len(v) for v in g["folders"].values()), "folders": list(g["folders"]),
                                "paths": [p for v in g["folders"].values() for p in v], "size": g["size"],
-                               "role": roles[g["key"]], "known": roles[g["key"]] is not None} for g in groups]}
+                               "role": roles[g["key"]], "known": roles[g["key"]] is not None,
+                               "noaudio": g.get("noaudio", 0)} for g in groups]}
         except Exception as e:
             import traceback
             res = {"error": str(e), "trace": traceback.format_exc()}
@@ -3409,7 +4064,8 @@ def process_job(job_path, out_path):
             EVENT("files", [{"p": p, "r": r} for r, ps in (("dvr", dv), ("hd", ac), ("stick", st)) for p in ps])
             placements, report = plan_layout(job["fps"], dv, ac, ot, job.get("gap", 30.0),
                                              job.get("lead", 1), log, stick_paths=st)
-            res = {"placements": placements, "report": report, "log": lines, "stopped": stop_requested()}
+            res = {"placements": placements, "report": report, "log": lines, "stopped": stop_requested(),
+                   "no_mic": sorted(NO_MIC)}
         else:
             rows = sync_clips(job["fps"], job["clips"], job.get("dvr", DVR_NAME),
                               job.get("action", ""), job.get("lead", 1),

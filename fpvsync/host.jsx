@@ -173,6 +173,115 @@ function fpv_place(id, scale, x, y, cropTop, cropRight) {
     return 'ok: ' + steps.join('; ');
 }
 
+// Motion's Rotation property: 5th in Motion (Position, Scale, Scale Width, Uniform Scale, Rotation), checked
+// by its (possibly localised) name in case the order differs. (From Marvv90's pull request #2.)
+function fpv_rotProp(m) {
+    var re = /^(rotation|drehung|rotación|rotazione|rotação|回転|旋转)$/i, p = m.properties;
+    if (p.numItems > 4 && re.test(p[4].displayName)) return p[4];
+    for (var i = 0; i < p.numItems; i++) if (re.test(p[i].displayName)) return p[i];
+    return p.numItems > 4 ? p[4] : null;
+}
+
+// PiP for many clips in one call, the way "paste attributes" does it: the sequence is walked once, the
+// Crop effect looked up once, missing Crops added in one pass, and the values set without redrawing the
+// screen until the last one. jobs: [[id, scale, x, y, cropTop, cropRight, cropBottom, cropLeft, rotation], ...] (crop in
+// %; a clip that already has a Crop gets the new values, 0 included). Returns a JSON array of per-clip
+// results ('ok: ...' or an error), in the order given.
+function fpv_placeAll(jobs) {
+    var seq = app.project.activeSequence;
+    if (!seq) return '"error: no active sequence"';
+    var out = [], i, j;
+    var index = function () {               // nodeId -> {it, t, c} for the video tracks
+        var m = {}, vt = seq.videoTracks;
+        for (var t = 0; t < vt.numTracks; t++) {
+            var clips = vt[t].clips;
+            for (var c = 0; c < clips.numItems; c++) m[clips[c].nodeId] = { it: clips[c], t: t, c: c };
+        }
+        return m;
+    };
+    var cropRe = /^(crop|recadrage|zuschneiden)$/i, byId = index(), need = [];
+    var wants = function (J) { return J[4] > 0 || J[5] > 0 || Number(J[6]) > 0 || Number(J[7]) > 0; };
+    for (i = 0; i < jobs.length; i++) {
+        var f = byId[jobs[i][0]];
+        out.push(f ? '' : 'error: clip not found');
+        if (f && wants(jobs[i]) && !fpv_comp(f.it, 'AE.ADBE AECrop', cropRe)) need.push(f);
+    }
+    // the missing Crop effects, through the QE DOM (the regular API can't add effects)
+    var cropNote = '';
+    if (need.length) {
+        try {
+            app.enableQE();
+            var eff = null, names = ['Crop', 'Recadrage'];
+            try {
+                var list = qe.project.getVideoEffectList();
+                for (var l = 0; l < list.length; l++) {
+                    if (/^(crop|recadrage|recadrer|zuschneiden|recortar|ritaglia)$/i.test(list[l])) names.unshift(list[l]);
+                }
+            } catch (e) {}
+            for (var n = 0; n < names.length && !eff; n++) {
+                try { eff = qe.project.getVideoEffectByName(names[n]); } catch (e) { eff = null; }
+            }
+            if (!eff) cropNote = 'crop effect not found';
+            else {
+                var qseq = qe.project.getActiveSequence(), qreal = {};
+                for (j = 0; j < need.length; j++) {
+                    var t = need[j].t;
+                    if (!qreal[t]) {                 // the real clips on the QE track (QE also lists the gaps as 'Empty')
+                        qreal[t] = [];
+                        var qt = qseq.getVideoTrackAt(t);
+                        for (var k = 0; k < qt.numItems; k++) {
+                            var q = qt.getItemAt(k);
+                            if (q && q.type !== 'Empty') qreal[t].push(q);
+                        }
+                    }
+                    var qi = qreal[t][need[j].c];
+                    if (qi) qi.addVideoEffect(eff);
+                }
+            }
+        } catch (e) {
+            cropNote = 'QE error: ' + e;
+        }
+        byId = index();                          // the items carry their new effect after a fresh read
+    }
+    var last = -1;
+    for (i = 0; i < jobs.length; i++) if (!out[i]) last = i;
+    for (i = 0; i < jobs.length; i++) {
+        if (out[i]) continue;
+        var J = jobs[i], it = byId[J[0]] && byId[J[0]].it, ui = i === last, steps = [];
+        if (!it) { out[i] = 'error: clip not found'; continue; }
+        try {
+            var mo = fpv_comp(it, 'AE.ADBE Motion', /^(motion|trajectoire)$/i);
+            if (!mo) { out[i] = 'error: no Motion effect (' + fpv_listComps(it) + ')'; continue; }
+            mo.properties[0].setValue([J[2], J[3]], false);        // Position
+            if (J[8] !== null && J[8] !== undefined) {             // Rotation (null: left as it is)
+                var rp = fpv_rotProp(mo);
+                if (rp) { rp.setValue(Number(J[8]), false); steps.push('rotation ' + J[8]); }
+            }
+            var cr = fpv_comp(it, 'AE.ADBE AECrop', cropRe);
+            mo.properties[1].setValue(J[1], ui && !cr);            // Scale
+            steps.push('position ' + J[2] + ',' + J[3] + ' scale ' + J[1]);
+        } catch (e) {
+            out[i] = 'error: motion: ' + e; continue;
+        }
+        if (wants(J) && !cr) { out[i] = 'placed; crop failed: ' + (cropNote || 'not added') + ' [' + fpv_listComps(it) + ']'; continue; }
+        if (cr) {                                    // the four sides (also back to 0 where the layout has none)
+            try {
+                cr.properties[0].setValue(Number(J[7]) || 0, false);   // Left
+                cr.properties[1].setValue(Number(J[4]) || 0, false);   // Top
+                cr.properties[2].setValue(Number(J[5]) || 0, false);   // Right
+                cr.properties[3].setValue(Number(J[6]) || 0, ui);      // Bottom (the last one redraws the screen)
+                steps.push('crop ' + J[4] + ' ' + J[5] + ' ' + (J[6] || 0) + ' ' + (J[7] || 0));
+            } catch (e) {
+                out[i] = 'placed; crop values failed: ' + e; continue;
+            }
+        }
+        out[i] = 'ok: ' + steps.join('; ');
+    }
+    var parts = [];
+    for (i = 0; i < out.length; i++) parts.push(fpv_q(out[i]));
+    return '[' + parts.join(',') + ']';
+}
+
 // Shift the given track items (ids joined by "|") by a whole number of sequence frames.
 // Linked items that Premiere already moved along with the first one are not moved twice.
 function fpv_move(idList, frames) {
@@ -378,6 +487,25 @@ function fpv_ensureTracks(n) {
 }
 
 // Remove the sound of DVR files (name matches the pattern) within [fromTicks, toTicks).
+// Remove the sound of the given files (full paths joined by "\n") between two tick positions: the cameras
+// whose sound you turned off. By full path, as names like DJI_0001.MP4 can be in several folders.
+// (From Marvv90's pull request #2.)
+function fpv_dropAudioPaths(list, fromTicks, toTicks) {
+    var seq = app.project.activeSequence, want = {}, n = 0, parts = String(list).split('\n');
+    if (!seq) return 'error: no active sequence';
+    for (var i = 0; i < parts.length; i++) if (parts[i]) want[parts[i].replace(/\\/g, '/').toLowerCase()] = true;
+    for (var t = 0; t < seq.audioTracks.numTracks; t++) {
+        var clips = seq.audioTracks[t].clips;
+        for (var c = clips.numItems - 1; c >= 0; c--) {
+            if (Number(clips[c].start.ticks) >= toTicks || Number(clips[c].end.ticks) <= fromTicks) continue;
+            var p = '';
+            try { p = clips[c].projectItem.getMediaPath(); } catch (e) {}
+            if (want[p.replace(/\\/g, '/').toLowerCase()]) { clips[c].remove(false, false); n++; }
+        }
+    }
+    return 'ok: ' + n;
+}
+
 function fpv_dropAudio(pattern, fromTicks, toTicks) {
     var seq = app.project.activeSequence, re = new RegExp(pattern, 'i'), n = 0;
     for (var t = 0; t < seq.audioTracks.numTracks; t++) {
