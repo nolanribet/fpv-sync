@@ -6,9 +6,9 @@
 </p>
 <h3 align="center">Syncs all your FPV footage in one click</h3>
 
-<p align="center"><img src="demo.gif" width="880" alt="FPV Sync in Premiere Pro: a trip's footage dumped in the timeline, Match & Sync, then every flight synced with the DVR picture-in-picture"></p>
+<p align="center"><img src="demo.gif" width="880" alt="FPV Sync in Premiere Pro: a session's footage dumped in the timeline, Match & Sync, then every flight synced with the DVR picture-in-picture"></p>
 
-A Premiere Pro panel that lines up your **HD camera** footage, your **stickcam** (a camera filming your hands on the radio) and your **analog FPV DVR** recordings, then lays out the picture-in-picture for you. Drop a whole trip in the timeline at once: it works out which clips belong to which flight and syncs them to the frame.
+A Premiere Pro panel that lines up your **HD camera** footage, your **stickcam** (a camera filming your hands on the radio) and your **analog FPV DVR** recordings, then lays out the picture-in-picture for you. Drop a whole session in the timeline at once: it works out which clips belong to which flight and syncs them to the frame.
 
 ## What it syncs
 
@@ -16,31 +16,23 @@ Everything is lined up against your **HD footage**, so you need at least one HD 
 
 | Camera | Examples | Needs |
 |---|---|---|
-| **HD camera** | DJI Action 2, GoPro, any camera on the quad | **Sound** |
+| **HD camera** (the reference) | DJI Action 2, GoPro, any camera on the quad | **Sound**, to hear the props spin up |
 | **Stickcam** | Any camera filming your hands on the radio | **Sound** |
-| **Analog DVR** | Any analog DVR, NTSC or PAL, any framerate/resolution from any goggles| Betaflight's **ARMED** message in the **stock OSD font**, preset *Default* (see [OSD font](#osd-font)). Digital systems (DJI, Walksnail, HDZero) aren't supported. |
+| **Analog DVR** | Any analog goggles, NTSC or PAL (tested on Orqa, Fatshark HDO2 and Skyzone) | Betaflight's **ARMED** message in the **stock OSD font**, preset *Default* (see [OSD font](#osd-font)). Digital systems (DJI, Walksnail, HDZero) aren't supported yet. |
 
 ## How it lines them up
 
-| Camera | Matched & Synced by |
-|---|---|
-| **HD camera** | Motion, Sound matching, File numbers, Clock |
-| **Stickcam** | Sound matching , File numbers, Clock |
-| **Analog DVR** | the frame where **ARMED** appears, Motion, Sound matching with **goggles' mic** if yours records sound, File numbers, Clock |
+| Camera | Synced to the frame by | Paired with the right HD clip by |
+|---|---|---|
+| **HD camera** | it's the reference everything else is lined up to | — |
+| **Stickcam** | the **sound**: it slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam (talk, clap or snap your fingers before takeoff) | the same sound match, plus the **clock** once it has proven reliable |
+| **Analog DVR** | the frame where **ARMED** appears, matched to the moment the **props spin up** in the HD clip's sound (within a frame or two) | the cameras' **clocks**, the **motion** in both videos, the file numbers, and the **goggles' mic** if yours records sound |
 
-When a flight has no ARMED (the recording started mid-flight) or its props can't be heard (wind, a loud spot), the extension falls back on the clocks and the motion in both videos, and marks the flight **check** so you can look at it.
+**Clocks are only trusted once they prove themselves.** A clock can be years off or in the wrong time zone, that's fine as long as it keeps counting: the panel checks that the gap between two cameras' clocks stays the same from flight to flight. A clock that resets every time the camera powers on (some GoPros do) never passes that check and is simply ignored.
 
-<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a trip: HD, stickcam and DVR footage side by side, each file with the steps that matched it"></p>
+When a flight has no ARMED (the recording started mid-flight) or its props can't be heard (wind, a loud spot), the panel falls back on the clocks and the motion in both videos, and marks the flight **check by eye** so you can look at it.
 
-## Analog OSD font
-
-The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR picture, so your quad needs Betaflight's **stock OSD font**. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. Custom fonts and the other presets draw the letters differently, and arming won't be detected.
-
-<p align="center">
-  <img src="osd-font-default.png" width="430" alt="Betaflight Configurator, OSD Font Manager: font preset Default">
-  <img src="osd-dvr-example.jpg" width="380" alt="A DVR frame with Betaflight's stock OSD font (GPS coordinates hidden)">
-</p>
-<p align="center"><sub>Left: Betaflight Configurator → OSD → Font Manager, preset <b>Default</b>. Right: the stock font as it looks in the DVR recording.</sub></p>
+<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: HD, stickcam and DVR footage side by side, each file with the steps that matched it"></p>
 
 ## What you need
 
@@ -50,6 +42,16 @@ The panel finds the moment you arm by reading Betaflight's **ARMED** message in 
 - Optional: an NVIDIA graphics card makes reading 4K footage faster. Without one it still works.
 
 Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggles shows ARMED, the panel learns how its DVR draws the OSD and remembers it.
+
+## OSD font
+
+The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR picture, so your quad needs Betaflight's **stock OSD font**. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. Custom fonts and the other presets draw the letters differently, and arming won't be detected.
+
+<p align="center">
+  <img src="osd-font-default.png" width="430" alt="Betaflight Configurator, OSD Font Manager: font preset Default">
+  <img src="osd-dvr-example.jpg" width="380" alt="A DVR frame with Betaflight's stock OSD font (GPS coordinates hidden)">
+</p>
+<p align="center"><sub>Left: Betaflight Configurator → OSD → Font Manager, preset <b>Default</b>. Right: the stock font as it looks in the DVR recording.</sub></p>
 
 ## Install
 
@@ -74,7 +76,7 @@ Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Syn
 1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, and its instructions show underneath.
 2. **Select the clips** in the timeline (Ctrl+A for everything).
 3. **Say what each camera is.** The panel lists the cameras in your selection, read from the files themselves (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), and you set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it.
-   DVR cameras also get an **Audio kept / Audio removed** button. Keep it if your goggles record sound through a mic: that sound then also helps match the flights. Set it to removed if your goggles record silence: the DVR sound is taken out of the timeline and never listened to.
+   Every camera also gets a **Sound kept / Sound removed** button: it only decides whether that camera's sound stays in the timeline (the DVR's is removed by default). Matching uses the sound either way: if your goggles record through a mic, the panel notices it on its own and uses it to match the flights.
 4. Click **Start**.
 
 <p align="center"><img src="panel-cameras.png" width="480" alt="The cameras in the selection with their roles, and the PiP Layout settings with a box being dragged to a new spot"></p>
@@ -91,7 +93,11 @@ For flights you've already paired by hand: drop each stickcam or DVR clip roughl
 
 ### PiP Layout
 
-Resizes the selected stickcam and DVR clips and moves them to their spot. Drag the stickcam or DVR box in the preview: it snaps to the corners, the middle of each edge, or the centre. Sizes are in pixels: the DVR defaults to 970 px wide whatever its resolution, the stickcam to the same width as the DVR.
+Resizes the selected clips and moves them to their spot, all in one go. For each camera, pick **Unchanged**, **Fill frame**, **Fit frame** or a **Width** in pixels, and drag its box in the preview: it snaps to the corners, the middle of each edge, or the centre. By default the HD stays as it is and the DVR is 970 px wide whatever its resolution.
+
+**Crop & rotate** (per camera, off until you need it) opens a still of that camera's footage: drag the crop window on it and turn it a quarter at a time. Fit and Fill work on what's left after the crop, and a cropped box sits flush against its corner.
+
+Save a layout as a **preset** (the ⋯ menu: Save as, Rename, Delete) to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized.
 
 Match & Sync and Sync have a **PiP Layout** tickbox that does the same right after syncing. The settings are shared and remembered.
 
@@ -99,7 +105,7 @@ Match & Sync and Sync have a **PiP Layout** tickbox that does the same right aft
 
 ### While it runs
 
-The progress bar shows the percentage and the time so far. Below it, every file is listed in its column (one per kind of camera) with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on. Green means it worked, red means that step didn't. The counters on top show how many were matched and synced, and how many have no match.
+The progress bar shows the percentage and the time so far. Below it, every file is listed in its column (one per kind of camera) with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes. The counters on top show how many were matched and synced, and how many have no match.
 
 **Click a file** to jump the playhead to it in the timeline. The other way round works too: select one clip in the timeline and its file is highlighted in the list.
 
@@ -109,7 +115,7 @@ Your selection is locked in when you press Start, so you can click around the ti
 
 **Stop** on the progress line: the first click stops reading new footage and lines up what's already analysed. A second click cancels everything, and nothing in the sequence changes.
 
-The **first run on a trip** has to read the footage: expect a few minutes for a day of flying on a hard drive. After that the analysis is cached and re-runs take seconds.
+The **first run on a session** has to read the footage: expect a few minutes for a day of flying on a hard drive. After that the analysis is cached and re-runs take seconds.
 
 ## Tips for the stickcam
 
@@ -124,7 +130,7 @@ The stickcam is lined up by sound, so it helps if both cameras hear the same thi
 - **"python" or "ffmpeg" errors:** install them (see [What you need](#what-you-need)), run `install.bat` again, and restart the PC so the new PATH is picked up.
 - **A camera shows as "Unknown source":** its files have no camera name in them, as with stabilised exports. Just set its role like any other.
 - **No ARMED found on any DVR clip:** check that the ARMED message is on in your Betaflight OSD and that you fly the **stock OSD font** (preset **Default**, see [OSD font](#osd-font)): custom fonts aren't recognised.
-- **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check** mark; sync them by hand or with **Sync**.
+- **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check by eye** mark; sync them by hand or with **Sync**.
 - **Something else:** `%APPDATA%\Adobe\CEP\extensions\fpvsync\panel_log.txt` shows what the panel asked Premiere to do, and `timing_log.jsonl` next to it shows what each run did.
 
 Windows only (it hasn't been tried on macOS).
