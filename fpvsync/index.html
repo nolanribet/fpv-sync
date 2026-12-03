@@ -104,7 +104,7 @@
   .phead { position:relative; display:flex; align-items:center; gap:8px; padding:7px 10px; }
   .phead label { display:flex; align-items:center; gap:8px; color:var(--bright); font-size:11.5px; cursor:pointer; margin-right:auto; white-space:nowrap; }
   .phead label input { width:14px; height:14px; accent-color:#2680eb; margin:0; }
-  .phead .ptitle { color:var(--bright); font-size:11.5px; margin-right:auto; }
+  .phead .ptitle { color:var(--bright); font-size:11.5px; margin-right:auto; white-space:nowrap; }
   .pipbox.off .phead .pre { display:none; }
   .pipbox.plain .phead { padding:0 0 8px; }
   .phead .pre { margin:0; flex-wrap:nowrap; min-width:0; }
@@ -120,9 +120,13 @@
   .pipbox .body { padding:0 10px 10px; }
   .pipbox.off .body { display:none; }
   .pipbox.plain { border:none; background:none; }
+  .pipbox.folded { border:none; background:none; }
+  .pipbox.folded .pfold { margin-top:0; }
+  .pipbox.offopen .body { opacity:.55; }
+  .pipbox.offopen .body:hover { opacity:.8; }
   .pipbox.plain .body { padding:0; }
   .pipgrid { display:flex; gap:14px; align-items:flex-start; flex-wrap:wrap; }
-  .piprows { flex:1 1 280px; min-width:0; display:flex; flex-direction:column; gap:6px; }
+  .piprows { flex:1 1 450px; min-width:0; display:flex; flex-direction:column; gap:6px; }
   .crow { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line); border-radius:4px; background:#1c1c1c; font-size:11px; }
   .crow .who { flex:0 0 74px; color:var(--bright); display:flex; align-items:center; gap:6px; }
   .crow input { width:58px; height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a; color:#e6e6e6;
@@ -144,7 +148,7 @@
      controls under that camera only */
   .crow.lay { flex-direction:column; align-items:stretch; gap:0; padding:0; overflow:hidden; }
   .crow.lay.open { border-color:#2f3d52; }
-  .crow .l1 { display:flex; align-items:center; gap:8px; padding:5px 8px; min-width:0; }
+  .crow .l1 { display:flex; align-items:center; flex-wrap:wrap; gap:5px 8px; padding:5px 8px; min-width:0; }
   .crow button.crbtn { margin-left:auto; width:auto; height:22px; padding:0 8px; gap:5px; flex:none; font-size:10.5px;
                        border-color:#333; background:#202020; color:#8a8a8a; }
   .crow button.crbtn svg { flex:0 0 12px; width:12px; height:12px; color:inherit; }
@@ -152,7 +156,7 @@
   .crow button.crbtn.on { border-color:#2d5a92; background:#1b2840; color:#a9cdfa; }
   .crow button.crbtn:disabled { opacity:.35; cursor:default; }
   .crow .hint + .crbtn { margin-left:6px; }
-  .pcol { flex:0 0 auto; }
+  .pcol { flex:0 0 auto; margin:0 auto; }   /* under the rows when the panel is narrow: centred */
   .pcol .pipnote { text-align:center; margin-top:4px; font-size:10px; color:#7f93aa; }
   .crow select.mode { width:98px; flex:none; height:22px; border:1px solid #3c3c3c; border-radius:3px; background:#2a2a2a;
                       color:#e6e6e6; font:11px "Segoe UI", sans-serif; padding:0 4px; }
@@ -160,7 +164,9 @@
                background:#222; padding:0 6px 0 0; box-sizing:border-box; flex:none; }
   .crow .num input.w { width:40px; height:20px; border:none; background:none; padding:0 0 0 6px; text-align:right; }
   .crow .num em { font-style:normal; color:var(--muted); font-size:10.5px; }
-  .crow .spot { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .crow .num em:first-child { padding-left:6px; }
+  .crow .num em:first-child + input.w { padding-left:2px; }
+  .crow .spot { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:40px; flex:0 1 auto; }
   .crow .hint { margin-left:auto; }
   .crow.off { opacity:.5; border-style:dashed; }
   /* crop on the picture: a still of the footage, the crop window with handles, over the whole panel */
@@ -225,6 +231,19 @@
   .preview .ghost { position:absolute; border:1.5px dashed #b48ae6; border-radius:2px; z-index:1; pointer-events:none; }
   .preview .snap { position:absolute; width:7px; height:7px; margin:-3.5px 0 0 -3.5px; border-radius:50%;
                    background:rgba(255,255,255,.28); z-index:3; pointer-events:none; }
+  .preview .pip .hd_ { position:absolute; width:7px; height:7px; box-sizing:border-box; background:#fff; border:1px solid #222;
+                       border-radius:1px; display:none; z-index:3; }
+  .preview .pip:hover .hd_, .preview .pip.dragging .hd_ { display:block; }
+  .preview .pip .hd_.h-tl { left:-2px; top:-2px; cursor:nwse-resize; } .preview .pip .hd_.h-br { right:-2px; bottom:-2px; cursor:nwse-resize; }
+  .preview .pip .hd_.h-tr { right:-2px; top:-2px; cursor:nesw-resize; } .preview .pip .hd_.h-bl { left:-2px; bottom:-2px; cursor:nesw-resize; }
+  .preview .pip .hd_.h-t, .preview .pip .hd_.h-b { left:50%; width:16px; height:6px; margin-left:-8px; cursor:ns-resize; }
+  .preview .pip .hd_.h-t { top:-2px; } .preview .pip .hd_.h-b { bottom:-2px; }
+  .preview .pip .hd_.h-l, .preview .pip .hd_.h-r { top:50%; width:6px; height:16px; margin-top:-8px; cursor:ew-resize; }
+  .preview .pip .hd_.h-l { left:-2px; } .preview .pip .hd_.h-r { right:-2px; }
+  .preview .guide { position:absolute; background:#ff4fd8; z-index:6; pointer-events:none; }
+  .preview .guide.v { top:0; bottom:0; width:1px; } .preview .guide.h { left:0; right:0; height:1px; }
+  .preview .sz { position:absolute; z-index:7; font-size:9px; background:rgba(17,17,17,.85); color:#fff; padding:1px 4px;
+                 border-radius:2px; white-space:nowrap; pointer-events:none; }
   .preview .snap.on { width:11px; height:11px; margin:-5.5px 0 0 -5.5px; background:#b48ae6; box-shadow:0 0 0 3px rgba(180,138,230,.3); }
   .camrow { display:flex; gap:6px; align-items:center; }
   .camrow button { justify-content:center; }
@@ -249,6 +268,7 @@
   .row { position:relative; cursor:pointer; }
   .row:hover { background:#232a33; }
   .row.cur:hover { background:#22324a; }
+  .row.mate { background:#232a33; }          /* the file(s) the hovered one was matched with */
   .row.picked { outline:1.5px solid #6aa9ff; outline-offset:-1px; background:#1d2a3a; }
   .row .acts { position:absolute; top:3px; right:3px; display:flex; gap:3px; }
   .row .ib { width:20px; height:18px; display:inline-flex; align-items:center; justify-content:center; border-radius:3px;
@@ -282,14 +302,87 @@
   .tip .t { font-weight:600; margin-bottom:4px; color:var(--bright); }
   .tip .t.warn { color:#e0c27a; } .tip .t.bad { color:#e08a8a; }
   .tip .o { margin-top:7px; padding-top:6px; border-top:1px solid #3c3c3c; color:#e6e6e6; }
+  .tip .k, .ck .ex .k { margin-top:8px; font-size:9.5px; letter-spacing:.08em; text-transform:uppercase; color:#8d8d8d; }
+  .tip ul, .ck .ex ul { margin:3px 0 0; padding:0 0 0 14px; }
+  .tip li, .ck .ex li { margin:1px 0; color:#bdbdbd; } .tip li::marker, .ck .ex li::marker { color:#7a7a7a; }
   pre { white-space:pre-wrap; color:var(--muted); font-size:10px; margin:10px 0 0; }
+  /* ---- actions in one row */
+  .btns { flex-direction:row; gap:0; margin-top:6px; }
+  .btns button { justify-content:center; border-radius:0; margin-left:-1px; }
+  .btns button:first-child { border-radius:3px 0 0 3px; margin-left:0; }
+  .btns button:last-child { border-radius:0 3px 3px 0; }
+  .btns button { white-space:nowrap; overflow:hidden; min-width:0; flex:1 1 0; }
+  @media (max-width: 460px) {               /* a narrow panel: the three actions keep their names on one line */
+    .btns button { padding:0 4px; gap:0; font-size:11px; }
+    .btns button svg { display:none; }
+  }
+  .menu-help { margin:7px 0 0; }
+  /* sound: an icon button */
+  button.snd.ico { width:26px; height:24px; padding:0; justify-content:center; }
+  button.snd.ico svg { width:13px; height:13px; flex:0 0 13px; }
+  /* PiP folded to one line */
+  .pfold { display:flex; align-items:center; gap:8px; margin-top:10px; padding:6px 8px 6px 10px; border:1px solid var(--line);
+           border-radius:4px; background:#1a1a1a; font-size:11px; }
+  .pfold label { display:flex; align-items:center; gap:6px; color:var(--bright); white-space:nowrap; }
+  .pfold .ps { flex:1; min-width:0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pfold .ps b { color:#ddd; font-weight:600; }
+  .pfold button, .phead button.fold { width:auto; height:22px; padding:0 9px; font-size:11px; color:#6aa9ff; }
+  /* Start: a bar that stays at the bottom of the panel */
+  .startbar { position:sticky; bottom:0; z-index:5; display:flex; align-items:center; gap:10px; margin-top:10px;
+              padding:8px 0; background:var(--bg); border-top:1px solid var(--line); }
+  .startbar #ready { flex:1; min-width:0; color:var(--muted); font-size:11px; }
+  .startbar #ready b { color:#7fd096; font-weight:600; }
+  .startbar button { width:auto; padding:0 26px; justify-content:center; flex:0 0 auto; }
+  /* results: Flights / Files / Report */
+  .vtabs { display:flex; gap:4px; margin:8px 0 2px; }
+  .vtabs span { padding:2px 10px; border-radius:10px; border:1px solid #3c3c3c; color:var(--muted); font-size:11px; cursor:pointer; }
+  .vtabs span.on { border-color:#2d5a92; color:#a9cdfa; background:#1b2840; }
+  .vtabs span i { font-style:normal; } .vtabs span i.w { color:#e0c27a; } .vtabs span i.x { color:#e08a8a; }
+  .fhead, .frow { display:grid; gap:8px; align-items:center; }
+  .fhead { font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); padding:4px 5px; border-bottom:1px solid #333; }
+  .frow .k { color:var(--muted); text-align:right; }
+  .frow .c { display:flex; align-items:center; gap:5px; min-width:0; white-space:nowrap; overflow:hidden; }
+  .frow .c .nm { color:var(--bright); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1 1 auto; }
+  .frow .cellwrap { min-width:0; overflow:hidden; display:flex; flex-direction:column; }
+  .frow .none { color:#555; }
+  details.left { margin-top:8px; color:var(--muted); font-size:11px; padding:5px 7px; border:1px dashed #333; border-radius:4px; }
+  details.left summary { cursor:pointer; }
+  details.left .names { margin-top:5px; line-height:1.8; }
+  details.left .names span { margin-right:10px; white-space:nowrap; }
+  details.left .names span.bad { color:#e08a8a; }
+  .nothing { color:var(--muted); padding:8px 4px; }
+  /* Report: grouped by problem */
+  .ck { margin-top:4px; font-size:11.5px; }
+  .ck .gh { margin:12px 0 6px; font-size:10px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); }
+  .ck .gh b { font-weight:600; } .ck .gh.bad b { color:#e08a8a; } .ck .gh.warn b { color:#e0c27a; } .ck .gh.info b { color:#9aa4ae; }
+  .ck .pgrp { border:1px solid var(--line); border-radius:4px; margin-bottom:8px; background:#1a1a1a; }
+  .ck .pgrp.bad { border-color:#4a2a2a; }
+  .ck .pgrp .h { display:flex; align-items:baseline; gap:8px; padding:8px 10px 3px; }
+  .ck .pgrp .h .t { font-weight:600; } .ck .pgrp.warn .h .t { color:#e0c27a; } .ck .pgrp.bad .h .t { color:#e08a8a; }
+  .ck .pgrp.info .h .t { color:#9aa4ae; }
+  .ck .pgrp .h .n { color:var(--muted); }
+  .ck .pgrp .ex { padding:0 10px 7px; color:var(--muted); line-height:1.45; border-bottom:1px solid var(--line); }
+  .ck .ln { display:flex; flex-wrap:wrap; gap:2px 8px; align-items:center; padding:4px 10px; border-bottom:1px solid #242424; cursor:pointer; }
+  .ck .ln:last-child { border-bottom:none; } .ck .ln:hover { background:#232a33; }
+  .ck .ln.picked { outline:1.5px solid #6aa9ff; outline-offset:-1px; background:#1d2a3a; }
+  .ck .ln .nm { color:var(--bright); flex:0 0 170px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .ck .ln .nm .to { color:var(--muted); }
+  .ck .ln .rs { color:var(--muted); flex:1 1 150px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  /* progress: one lane per camera */
+  .lanes { margin-top:6px; }
+  .lane { display:grid; grid-template-columns:74px 1fr 38px; gap:1px 8px; align-items:center; margin-top:5px; font-size:11px; }
+  .lane .nm { color:var(--bright); white-space:nowrap; }
+  .lane .b { height:4px; background:#333; border-radius:2px; overflow:hidden; }
+  .lane .b i { display:block; height:100%; border-radius:2px; transition:width .3s ease; }
+  .lane .b i.hd { background:#2680eb; } .lane .b i.dvr { background:#d9a640; } .lane .b i.stick { background:#9b6ad6; }
+  .lane .pc { text-align:right; color:var(--text); }
+  .lane .st { grid-column:2 / 4; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lane .st b { color:var(--text); font-weight:600; }
   pre:empty { display:none; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="brand"><svg viewBox="0 0 300 213" aria-hidden="true"><defs><mask id="mobrand" maskUnits="userSpaceOnUse"><rect x="-50" y="-50" width="400" height="320" fill="white"/><polygon points="82.6,130.5 142.4,130.5 113.4,159.5 53.6,159.5" fill="black"/></mask><mask id="mcbrand" maskUnits="userSpaceOnUse"><rect x="-50" y="-50" width="400" height="320" fill="white"/><polygon points="186.6,53.5 246.4,53.5 217.4,82.5 157.6,82.5" fill="black"/></mask></defs><rect x="23.0" y="23.0" width="179" height="122" fill="none" stroke="#ff9f1c" stroke-width="26" mask="url(#mobrand)"/><rect x="98.0" y="68.0" width="179" height="122" fill="none" stroke="#22d3f5" stroke-width="26" mask="url(#mcbrand)"/></svg><span class="name">FPV Sync</span><span id="ver" class="ver"></span></div>
-  <div class="lbl">Actions</div>
+  <div class="brand"><svg viewBox="2 2 116 96" aria-hidden="true"><rect x="8" y="26" width="64" height="18" stroke="#e6e6e6" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><rect x="44" y="60" width="68" height="18" stroke="#e6e6e6" stroke-width="7" opacity=".7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M58 14 V96" stroke="#2680eb" stroke-width="7" fill="none" stroke-linecap="square" stroke-linejoin="miter"/><path d="M48 4 H68 L58 15 Z" fill="#2680eb"/></svg><span class="name">FPV Sync</span><span id="ver" class="ver"></span></div>
   <div class="btns">
     <button id="build"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M4 17h10"/><path d="M14 4l3 3-3 3M14 14l3 3-3 3"/><circle cx="20" cy="7" r="1.5"/><circle cx="20" cy="17" r="1.5"/></svg>Match &amp; Sync</button>
     <button id="sync"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>Sync</button>
@@ -299,13 +392,11 @@
   <div id="actionhelp" class="menu-help"></div>
 
   <div id="cams">
-    <div class="lbl">Cameras in the selection</div>
+    <div class="lbl" title="Each camera keeps the role you give it (per resolution): next time it is filled in. Unknown source = no camera name found.">Cameras in the selection</div>
     <div id="camlist"></div>
-    <div class="camnote">Each camera keeps the role you give it (per resolution): next time it is filled in.
-      Unknown source = no camera name found.</div>
     <div id="pipbox"></div>
-    <div class="camrow"><button id="camgo" class="primary">Start matching</button></div>
     <div id="camwhy"></div>
+    <div class="startbar"><span id="ready"></span><button id="camgo" class="primary">Start matching</button></div>
   </div>
 
   <div id="progress" hidden>

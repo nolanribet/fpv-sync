@@ -166,10 +166,10 @@ function bar(frac, label) {
 
 // ---- live file list + counters, fed by the analysis ("@@files [...]", "@@ev {...}")
 const ROLE_NAME = { dvr: 'DVR', hd: 'HD', stick: 'Stickcam' };
-const live = { files: [], byPath: {}, cur: null, synced: 0, mode: 'build', skip: new Set(), sel: null };
+const live = { files: [], byPath: {}, cur: null, synced: 0, mode: 'build', skip: new Set(), sel: null, curBy: {}, view: null };
 function resetLive() {
   Object.assign(live, { files: [], byPath: {}, cur: null, synced: 0, mode: typeof action === 'string' ? action : 'build',
-                        skip: new Set(), sel: null, selWas: null });
+                        skip: new Set(), sel: null, selWas: null, curBy: {}, view: null });
   $('tiles').innerHTML = ''; $('files').innerHTML = ''; $('livebox').hidden = true;
 }
 function setFiles(list) {
@@ -184,17 +184,19 @@ function onEvent(e) {
   if (!f) return;
   if (e.c) {
     const old = f.chips.find((c) => c.c === e.c);
-    if (old) Object.assign(old, { s: e.s, t: e.t }); else f.chips.push({ c: e.c, s: e.s, t: e.t });
-    if (e.s === 'run') { live.cur = f.p; bar(undefined, `${esc(e.t)} · <b>${esc(base(f.p))}</b>`); }
+    // o: the full path of the file the text names (names repeat across folders: two sessions, two cards)
+    if (old) Object.assign(old, { s: e.s, t: e.t, o: e.o }); else f.chips.push({ c: e.c, s: e.s, t: e.t, o: e.o });
+    if (e.s === 'run') { live.cur = f.p; live.curBy[f.r] = f.p; bar(undefined); }
   }
   if (e.d) f.done = e.d;
+  if (e.d === 'matched') f.chips = f.chips.filter((c) => !(c.c === 'match' && c.s === 'bad'));   // matched after all
   if (e.d === 'skipped') {                                  // its step stopped there: nothing runs on it now
     f.chips = f.chips.filter((c) => c.s !== 'run');
     if (live.cur === f.p) live.cur = null;
     if (e.final) live.skip.add(f.p);                        // the run is over and it was left out
     else if (!live.skip.has(f.p)) { f.done = null; f.chips = []; }  // un-skipped meanwhile: waits to be processed again
   }
-  if (e.d === 'part' && /^continues /.test(e.t || '')) f.head = e.t.slice(10);
+  if (e.d === 'part' && /^continues /.test(e.t || '')) { f.head = e.t.slice(10); f.headPath = e.o || null; }
   if (e.d && e.d !== 'skipped' && e.c === null && !live.skip.has(f.p)) {
     f.chips = f.chips.filter((c) => c.s !== 'run');          // processed again after an un-skip
   }
@@ -218,22 +220,118 @@ function drawLive() {                       // at most ~10 redraws a second
   drawPending = true;
   setTimeout(() => { drawPending = false; drawLiveNow(); }, 100);
 }
+const DONE_WORD = { hd: 'takeoff heard', dvr: 'ARMED found', stick: 'lined up' };
+const STEP_DONE = (f) => !!f.done || f.chips.some((c) => c.c === 'arm' && c.s && c.s !== 'run');
+function lanesHtml(rows0, order) {            // while it runs: each camera's own progress, step and file
+  return '<div class="lanes">' + order.map((r) => {
+    const fs_ = rows0.filter((f) => f.r === r), done = fs_.filter(STEP_DONE).length, pc = Math.round(100 * done / Math.max(1, fs_.length));
+    const cf = live.byPath[live.curBy[r]], run0 = cf && cf.chips.find((c) => c.s === 'run');
+    const run = run0 && run0.c === 'more' ? { t: 'listening for the takeoff' } : run0;   // (listening further: same step to you)
+    const st = run ? `${esc(run.t.charAt(0).toUpperCase() + run.t.slice(1))} · <b>${esc(base(cf.p).replace(/\.(mp4|mov|avi)(\.mp4)?$/i, ''))}</b>`
+      : done >= fs_.length ? 'Done' : live.skip.size && fs_.every((f) => STEP_DONE(f) || live.skip.has(f.p)) ? 'Done' : 'Waiting';
+    return `<div class="lane"><span class="nm"><span class="sw ${r}"></span>${ROLE_NAME[r]}</span><div class="b"><i class="${r}" style="width:${pc}%"></i></div>` +
+      `<span class="pc">${done} / ${fs_.length}</span><div class="st">${st}</div></div>`;
+  }).join('') + '</div>';
+}
+function flightsHtml(rows0, baseRole, order, needsCheck) {   // one row per base clip, its partners beside it
+  const nm = (p) => esc(base(p).replace(/\.(mp4|mov|avi)(\.mp4)?$/i, ''));
+  const plain = (p) => base(p).replace(/\.(mp4|mov|avi)(\.mp4)?$/i, '');
+  const names = (f) => {                       // one recording: its file, or all its pieces when it was split
+    const ns = piecesOf(f).map((x) => plain(x.p));
+    return ns.length > 1 ? `<span class="nm" data-names="${esc(JSON.stringify(ns))}">${esc(ns.join(' + '))}</span>`
+      : `<span class="nm">${nm(f.p)}</span>`;
+  };
+  const others = order.filter((r) => r !== baseRole);
+  const cols = `grid-template-columns:22px repeat(${1 + others.length}, minmax(0, 1fr))`;
+  const cell = (f, partners) => {
+    if (!partners.length) return '<span class="c none">—</span>';
+    return partners.map((m) => {
+      // only what's matched with what: how it was done is in Files, and what's worth a look in Report
+      return `<span class="c" data-p="${esc(m.p)}"><span class="sw ${m.r}"></span>${names(m)}</span>`;
+    }).join('');
+  };
+  const bases = rows0.filter((f) => f.r === baseRole);
+  const withMates = bases.map((f) => [f, [...matesOf(f.p)].map((p) => live.byPath[p]).filter(Boolean)]).filter(([, ms]) => ms.length);
+  const paired = new Set(withMates.flatMap(([f, ms]) => [f.p, ...ms.map((m) => m.p)]));
+  const left = rows0.filter((f) => !paired.has(f.p));
+  return `<div class="fhead" style="${cols}"><span></span><span>${ROLE_NAME[baseRole]}</span>${others.map((r) => `<span>${ROLE_NAME[r]}</span>`).join('')}</div>` +
+    withMates.map(([f, ms], i) => `<div class="frow row${live.sel && (live.sel === f.p || ms.some((m) => m.p === live.sel)) ? ' picked' : ''}" ` +
+      `style="${cols}" data-p="${esc(f.p)}"><span class="k">${i + 1}</span>` +
+      `<span class="c" data-p="${esc(f.p)}"><span class="sw ${f.r}"></span>${names(f)}</span>` +
+      others.map((r) => `<span class="cellwrap">${cell(f, ms.filter((m) => m.r === r))}</span>`).join('') + '</div>').join('') +
+    (withMates.length ? '' : '<div class="nothing">Nothing was synced.</div>') +
+    (left.length ? `<details class="left"><summary>${left.length} clip${left.length === 1 ? '' : 's'} with nothing synced, left in recording order</summary>` +
+      `<div class="names">${left.map((f) => `<span class="${f.r !== baseRole ? 'bad' : ''}" data-p="${esc(f.p)}"><span class="sw ${f.r}"></span>${nm(f.p)}</span>`).join('')}</div></details>` : '');
+}
+// Report: what went wrong, grouped by problem (each explained once, as its hover card says it), one line per clip.
+// Synced but worth a look first, then not synced, then notes on the base clips (nothing was lost there).
+// how bad it is: not synced (red), synced but worth a look (yellow), a note on a base clip (grey)
+const sevOf = (f, baseRole) => (f.r !== baseRole && (f.done === 'nomatch' || f.done === 'unread') ? 'bad' : f.r === baseRole ? 'info' : 'warn');
+function checkHtml(rows0, baseRole, needsCheck) {
+  const nm = (p) => esc(base(p).replace(/\.(mp4|mov|avi)(\.mp4)?$/i, ''));
+  const items = rows0.filter(needsCheck).map((f) => {
+    const sev = sevOf(f, baseRole);
+    const cs = f.chips.filter((c) => c.c !== 'more').map((c) => soften(f, c, baseRole));
+    const miss = cs.find((x) => /no match|not analysed/.test(x.t || ''));
+    const c = (sev === 'bad' && miss) || cs.find((x) => x.c === 'final' && (x.s === 'bad' || x.s === 'warn')) ||
+              cs.find((x) => (x.s === 'bad' || x.s === 'warn') && !/no match/.test(x.t || '')) ||
+              (cs.some((x) => /check by eye/.test(x.t || '')) ? { c: 'final', s: 'warn', t: 'check by eye' } : { c: 'final', s: sev, t: 'no match' });
+    const tt = tipText(f, c) || { title: 'Worth a look', body: '' };
+    const failed = cs.filter((x) => x.s === 'bad' && x !== c && !/no match/.test(x.t || '')).map((x) => howShort(String(x.t).split(/\s*[→←]/)[0]));
+    const mate = [...matesOf(f.p)].map((p) => nm(p))[0];
+    return { f, sev, title: tt.title, body: tt.body, causes: tt.causes, out: tipOutcome(f, c) || '', mate, failed };
+  });
+  if (!items.length) return '<div class="nothing">Nothing to report: every clip went through cleanly.</div>';
+  const TIER = { warn: ['Synced but worth a look', '⚠'], bad: ['Not synced', '✗'], info: ['Notes', 'ⓘ'] };
+  let h = '<div class="ck">';
+  ['warn', 'bad', 'info'].forEach((s) => {
+    const its0 = items.filter((i) => i.sev === s);
+    if (!its0.length) return;
+    h += `<div class="gh ${s}"><b>${TIER[s][0]}</b> · ${its0.length}</div>`;
+    const groups = {};
+    its0.forEach((i) => { (groups[i.title] = groups[i.title] || []).push(i); });
+    Object.values(groups).sort((a, b) => b.length - a.length).forEach((its) => {
+      h += `<div class="pgrp ${s}"><div class="h"><span class="t">${TIER[s][1]} ${esc(its[0].title)}</span>` +
+        `<span class="n">${its.length} clip${its.length > 1 ? 's' : ''}</span></div><div class="ex">${esc(its[0].body)}${causesHtml(its[0].causes)}</div>` +
+        its.map((i) => `<div class="ln${live.sel === i.f.p ? ' picked' : ''}" data-p="${esc(i.f.p)}" title="Click to show it in the timeline"><span class="nm"><span class="sw ${i.f.r}"></span>` +
+          `${nm(i.f.p)}${i.mate ? ` <span class="to">→ ${i.mate}</span>` : ''}</span><span class="rs">` +
+          (s === 'bad' ? `${i.failed.length ? esc(i.failed.map((x) => x + ' ✗').join(' · ')) + ' · ' : ''}left in recording order`
+            : esc(i.out.replace(/\.$/, ''))) + '</span></div>').join('') + '</div>';
+    });
+  });
+  return h + '</div>';
+}
 function drawLiveNow() {
-  const rows = live.files.filter((f) => f.done !== 'part');
+  const rows0 = live.files.filter((f) => f.done !== 'part');
+  const baseRole0 = baseOf(rows0);
+  // "listening further" is the tool's own business (hidden in the list too): it never makes a clip worth a look
+  const needsCheck = (f) => f.chips.some((c) => { const s = soften(f, c, baseRole0).s; return c.c !== 'more' && (s === 'warn' || s === 'bad'); }) ||
+    f.chips.some((c) => /check by eye/.test(c.t || '')) || (f.r !== baseRole0 && (f.done === 'nomatch' || f.done === 'unread'));
+  const corner0 = live.mode === 'place';
+  const view = corner0 || prog.running ? 'files' : live.view || 'flights';
+  const rows = view === 'check' ? rows0.filter(needsCheck) : rows0;
   const of = (r) => rows.filter((f) => f.r === r);
   const armed = (r) => of(r).filter((f) => f.chips.some((c) => c.c === 'arm' && c.s === 'ok')).length;
   const tile = (v, tot, k, cls, role) => `<div class="tile ${cls || ''}"><div class="v">${v}` +
     (tot !== undefined ? `<small> / ${tot}</small>` : '') + `</div><div class="k">` +
     (role ? `<span class="sw ${role}"></span>` : '') + `${k}</div></div>`;
   // the base footage (what the others sync to) on the far left: HD, or the DVR when there's no HD
-  const baseRole = baseOf(rows);
+  const baseRole = baseRole0;
   const roles = (baseRole === 'hd' ? ['hd', 'stick', 'dvr'] : ['dvr', 'stick', 'hd']).filter((r) => of(r).length);
   const matched = rows.filter((f) => f.done === 'matched' && f.r !== baseRole).length;
   // only a DVR / stickcam clip left without a match is a failure; a base clip with nothing to sync isn't
   const nomatch = rows.filter((f) => f.done === 'nomatch' && f.r !== baseRole).length;
   const corner = live.mode === 'place';       // DVR in the Corner: no matching, so no counters
-  $('tiles').innerHTML = corner ? '' : `<div class="tiles">${tile(matched, undefined, 'matched', 'ok')}` +
-    `${tile(live.synced, undefined, 'synced', 'ok')}${tile(nomatch, undefined, 'no match', nomatch ? 'bad' : '')}</div>`;
+  void matched; void nomatch;                  // (the summary line under the bar says these)
+  const order0 = (baseRole === 'hd' ? ['hd', 'stick', 'dvr'] : ['dvr', 'stick', 'hd']).filter((r) => rows0.some((f) => f.r === r));
+  const flagged = rows0.filter(needsCheck), nW = flagged.filter((f) => sevOf(f, baseRole) === 'warn').length;
+  const nX = flagged.filter((f) => sevOf(f, baseRole) === 'bad').length;
+  const repLabel = 'Report' + (nW ? ` · <i class="w">⚠ ${nW}</i>` : '') + (nX ? ` · <i class="x">✗ ${nX}</i>` : '');
+  $('tiles').innerHTML = corner ? '' : prog.running ? lanesHtml(rows0, order0)
+    : `<div class="vtabs">${[['flights', 'Flights'], ['files', 'Files'], ['check', repLabel]].map(([v, t]) =>
+      `<span data-v="${v}" class="${v === view ? 'on' : ''}">${t}</span>`).join('')}</div>`;
+  if (view === 'flights') { $('files').innerHTML = flightsHtml(rows0, baseRole, order0, needsCheck); fitNames(); return; }
+  if (view === 'check') { $('files').innerHTML = checkHtml(rows0, baseRole, needsCheck); return; }
   const short = (t) => String(t).replace(/\.(mp4|mov|avi)(\.mp4)?/gi, '');
   const chip = (c) => `<span class="chip ${c.s}" data-c="${esc(c.c || '')}" data-t="${esc(c.t || '')}">` +
     `${c.s === 'ok' ? '✓ ' : c.s === 'bad' ? '✗ ' : c.s === 'warn' ? '⚠ ' : ''}${esc(short(chipText(c)))}</span>`;
@@ -246,7 +344,7 @@ function drawLiveNow() {
                               : `<span class="ib skip" title="Skip this clip">${ICON_SKIP}</span>`}</div>` : '');
   $('files').innerHTML = `<div class="cols">` + roles.map((r) => `<div class="col">` +
     (corner ? `<div class="grp"><span class="sw ${r}"></span>${ROLE_NAME[r]}</div>`
-      : tile(armed(r), of(r).length, `${ROLE_NAME[r]} · arming detected`, '', r)) + of(r).map((f) => {
+      : tile(armed(r), of(r).length, `${ROLE_NAME[r]} · ${DONE_WORD[r]}`, '', r)) + of(r).map((f) => {
       const sk = live.skip.has(f.p) || (f.done === 'skipped' && !prog.running);
       // skipped: a step still shown as running says "skipped" instead (it stops on the click)
       // a "listening further" that heard nothing more is the tool's own business: not shown
@@ -263,13 +361,33 @@ function drawLiveNow() {
 // the other way round: one clip selected in the timeline -> its row is outlined and scrolled to
 // (only when the selection changes; selecting several clips does nothing)
 let selBusy = false;
-function rowFor(p) {
-  const f = live.byPath[p];
-  if (!f) return null;
-  if (f.done !== 'part') return f.p;
-  const head = live.files.find((x) => base(x.p) === f.head);       // a split file: its first file's row
-  return head ? head.p : null;
+function rowFor(p) {                          // a split file: its first file's row (by full path; by name for old results)
+  let f = live.byPath[p], n = 0;
+  while (f && f.done === 'part' && n++ < 50) {
+    f = (f.headPath && live.byPath[f.headPath]) ||
+        live.files.find((x) => base(x.p) === f.head && path.dirname(x.p) === path.dirname(f.p)) ||
+        live.files.find((x) => base(x.p) === f.head);
+  }
+  return f ? f.p : null;
 }
+// all the files of one recording (a split one has several), in recording order
+const piecesOf = (f) => live.files.filter((x) => x === f || (x.done === 'part' && rowFor(x.p) === f.p));
+// names that don't fit their column: as many as fit, then "+ N others"; a tooltip with them all only then
+function fitNames() {
+  $('files').querySelectorAll('.frow .nm[data-names]').forEach((el) => {
+    const ns = JSON.parse(el.dataset.names);
+    let k = ns.length;
+    for (; k >= 1; k--) {
+      const more = ns.length - k;
+      el.textContent = ns.slice(0, k).join(' + ') + (more ? ` + ${more} other${more > 1 ? 's' : ''}` : '');
+      if (el.scrollWidth <= el.clientWidth + 1) break;
+    }
+    if (k < ns.length || el.scrollWidth > el.clientWidth + 1) el.title = ns.join(' + ');
+    else el.removeAttribute('title');
+  });
+}
+let fitTimer = null;
+window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitNames, 120); });
 async function followSelection() {
   if (document.hidden || !live.files.length || selBusy) return;
   selBusy = true;                                     // one question to Premiere at a time
@@ -281,7 +399,9 @@ async function followSelection() {
   if (r === live.sel) return;
   live.sel = r;
   drawLiveNow();
-  const el = r && [...$('files').querySelectorAll('.row')].find((x) => x.dataset.p === r);
+  // its line in any view: its own row (Files), the flight it's part of (Flights), its line (Report)
+  const el = r && ($('files').querySelector('.row.picked, .ln.picked') ||
+    [...$('files').querySelectorAll('.row, .ln')].find((x) => x.dataset.p === r));
   if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 setInterval(followSelection, 1000);
@@ -325,32 +445,36 @@ const chipText = (c) => (/→/.test(c.t || '') && c.s === 'ok'
 // ---- hover card on a warning / failed / grey chip: what happened, the usual causes, and how this clip
 // ended up (from its other chips and its outcome)
 const shortName = (t) => String(t).replace(/\.(mp4|mov|avi)(\.mp4)?/gi, '');
-function tipText(f, c) {                      // { title, body } for a chip, or null (no card)
+// { title, body: what happened, causes: [usual causes] (optional) } for a chip, or null (no card)
+function tipText(f, c) {
   const t = String(c.t || ''), dvr = f.r === 'dvr', stick = f.r === 'stick';
   if (c.c === 'clock') {
     return { title: "Clocks didn't line up", body: "This DVR clip's recording time and the HD footage's don't agree with " +
-      'the other flights of this session. Usual causes: the goggles\' or the camera\'s clock was reset (battery out, firmware ' +
-      'update) or set to another time zone partway through the session.' };
+      'the other flights of this session.',
+      causes: ["The goggles' or the camera's clock was reset (firmware update, dead RTC)",
+               'A clock was changed mid-session'] };
   }
   if (c.c === 'motion') {
-    return { title: "Motion didn't match", body: "The movement in this DVR clip didn't clearly match any HD clip's. " +
-      "Usual causes: a very short or very calm flight, or the HD clip of this flight isn't in the selection." };
+    return { title: "Motion didn't match", body: "The movement in this DVR clip didn't clearly match any HD clip's.",
+      causes: ["The HD clip of this flight isn't in the selection", 'A very short or very calm flight'] };
   }
   if (/no ARMED/.test(t)) {
-    return { title: 'No ARMED found', body: "FPV Sync couldn't find Betaflight's ARMED message in this DVR clip's OSD. " +
-      "Usual causes: an OSD font other than Betaflight's stock “Default” font, ARMED switched off in the OSD, the " +
-      'recording started after arming, or the goggles recorded with no quad on.' };
+    return { title: 'No ARMED found', body: "FPV Sync couldn't find Betaflight's ARMED message in this DVR clip's OSD.",
+      causes: ['The recording started after arming', 'The goggles recorded with no quad plugged',
+               "An OSD font other than Betaflight's stock “Default”"] };
   }
   if (/no props/.test(t)) {
+    const mic = "The camera's mic is off or covered (ND filter, case, tape)";
     return c.c === 'props'
-      ? { title: 'No props heard', body: 'The HD clip under this DVR clip has no motors spinning up near its start. Usual ' +
-          "causes: the HD camera's mic is off or covered (ND filter, case, tape), loud wind, or the HD clip starts mid-flight." }
-      : { title: 'No props heard', body: "No motors spinning up in the first 45 s of this HD clip's sound. Usual causes: " +
-          "the camera's mic is off or covered (ND filter, case, tape), loud wind, or the clip starts mid-flight (a split file)." };
+      ? { title: 'No props heard', body: 'The HD clip under this DVR clip has no motors spinning up near its start.',
+          causes: ['The HD clip starts mid-flight', mic, 'Loud wind or other parasitic sound'] }
+      : { title: 'No props heard', body: "No motors spinning up in the first 45 s of this HD clip's sound.",
+          causes: ['The clip starts mid-flight (a split file)', mic, 'Loud wind or other parasitic sound'] };
   }
   if (/no sound match/.test(t)) {
-    return { title: "Sound didn't line up", body: "This stickcam clip's sound doesn't match the start of any HD recording. " +
-      "Usual causes: the HD camera's mic was off or covered, very loud wind, or no HD camera was recording at that time." };
+    return { title: "Sound didn't line up", body: "This stickcam clip's sound doesn't match the start of any HD recording.",
+      causes: ['No HD camera was recording at that time', "The HD camera's mic was off or covered",
+               'Loud wind or other parasitic sound'] };
   }
   if (/no HD clip under it/.test(t)) {
     return { title: 'No HD clip under it', body: 'Sync lines a stickcam clip up with the HD clip it sits over in the ' +
@@ -372,7 +496,8 @@ function tipText(f, c) {                      // { title, body } for a chip, or 
   if (/^no match/.test(t)) {
     if (dvr) {
       return { title: 'Not matched', body: 'None of the signals worked for this DVR clip: no ARMED and prop start that fit ' +
-        "together, the clocks didn't place it, and its motion didn't clearly match an HD clip." };
+        "together, the clocks didn't place it, and its motion didn't clearly match an HD clip.",
+        causes: ['No HD camera recorded this flight (another quad, a battery that ran out)', "Its HD clip isn't in the selection"] };
     }
     return { title: 'Not matched', body: stick ? "This stickcam clip's sound didn't line up with any HD recording."
                                                : 'Nothing could pair this clip with another.' };
@@ -387,9 +512,12 @@ function tipText(f, c) {                      // { title, body } for a chip, or 
   if (/^error: /.test(t)) return { title: 'Error', body: t.slice(7) };
   return null;
 }
+const causesHtml = (cs) => (cs && cs.length
+  ? `<div class="k">Usual causes</div><ul>${cs.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
 function tipOutcome(f, c) {                   // the last line: how this clip ended up
   if (prog.running && !f.done) return '';
-  const ok = f.chips.find((x) => x !== c && x.s === 'ok' && /[→←]/.test(x.t || ''));
+  // the last one that worked: a clip moved to another flight later (its goggles mic) ends up with that one
+  const ok = [...f.chips].reverse().find((x) => x !== c && x.s === 'ok' && /[→←]/.test(x.t || ''));
   if (f.done === 'matched' || (ok && f.done !== 'nomatch')) {
     if (!ok) return 'Synced.';
     const t = shortName(ok.t), m = /^(.*?)\s*→\s*(.+)$/.exec(t), other = m ? m[2] : t.replace(/^←\s*/, '');
@@ -411,7 +539,7 @@ let tipFor = null;
 function hideTip() { tipEl.hidden = true; tipFor = null; }
 function showTip(chipEl) {
   if (chipEl === tipFor) return;
-  const row = chipEl.closest('.row'), f = row && live.byPath[row.dataset.p];
+  const row = chipEl.closest('[data-p]'), f = row && live.byPath[row.dataset.p];
   const cls = chipEl.classList.contains('bad') ? 'bad' : chipEl.classList.contains('warn') ? 'warn' : '';
   if (!f || chipEl.classList.contains('ok') || chipEl.classList.contains('run')) { hideTip(); return; }
   const c = f.chips.find((x) => (x.c || '') === chipEl.dataset.c && String(x.t || '') === chipEl.dataset.t) ||
@@ -420,7 +548,7 @@ function showTip(chipEl) {
   if (!txt) { hideTip(); return; }
   const out = tipOutcome(f, Object.assign({}, c, { s: cls || c.s }));
   tipEl.innerHTML = `<div class="t ${cls}">${cls === 'bad' ? '✗ ' : cls === 'warn' ? '⚠ ' : ''}${esc(txt.title)}</div>` +
-    `<div>${esc(txt.body)}</div>` + (out ? `<div class="o">${esc(out)}</div>` : '');
+    `<div>${esc(txt.body)}</div>` + causesHtml(txt.causes) + (out ? `<div class="o">${esc(out)}</div>` : '');
   tipEl.hidden = false;
   tipFor = chipEl;
   const r = chipEl.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
@@ -431,15 +559,51 @@ function showTip(chipEl) {
   tipEl.style.top = `${(below ? r.bottom + 8 : r.top - 8 - h) + window.scrollY}px`;
   tipEl.style.setProperty('--ax', `${Math.max(8, Math.min(w - 18, r.left - left + 8))}px`);
 }
+// ---- hovering a file also tints the file(s) it was matched with: its chips say "clock → DJI_0002.MP4",
+// "← ORQA2534.MP4", "sound → DJI_0006.MP4"... (a split file's parts all point to its first row)
+function matesOf(p) {
+  const byBase = {};
+  live.files.forEach((f) => { byBase[base(f.p)] = f.p; });
+  const out = new Set();
+  // a clip's "→" chips: only its last one that worked counts (matched by motion, then moved to another flight
+  // by its goggles mic: the first one is stale); "←" chips on the base clip all count (several partners)
+  const lastTo = (f) => [...f.chips].reverse().find((c) => /→/.test(c.t || '') && c.s !== 'bad' && c.s !== 'run');
+  live.files.forEach((f) => { const lt = lastTo(f); f.chips.forEach((c) => {
+    if (/→/.test(c.t || '') && c !== lt) return;
+    const m = /[→←]\s*(.+?)\s*$/.exec(c.t || ''), t = m && ((c.o && live.byPath[c.o] && c.o) || byBase[m[1]]);
+    if (!t) return;
+    const a = rowFor(f.p) || f.p, b = rowFor(t) || t;
+    if (a === p && b !== p) out.add(b);
+    if (b === p && a !== p) out.add(a);
+  }); });
+  return out;
+}
+let mateRow = null;
+function showMates(row) {
+  if (row === mateRow) return;
+  mateRow = row;
+  $('files').querySelectorAll('.row.mate').forEach((x) => x.classList.remove('mate'));
+  if (!row) return;
+  const ms = matesOf(row.dataset.p);
+  $('files').querySelectorAll('.row').forEach((x) => { if (ms.has(x.dataset.p)) x.classList.add('mate'); });
+}
 $('files').addEventListener('mouseover', (e) => {
   const ch = e.target.closest('.chip');
   if (ch) showTip(ch); else hideTip();
+  showMates(e.target.closest('.row'));
 });
-$('files').addEventListener('mouseleave', hideTip);
+$('files').addEventListener('mouseleave', () => { hideTip(); showMates(null); });
 window.addEventListener('scroll', hideTip, true);
 
+$('tiles').addEventListener('click', (e) => {
+  const t = e.target.closest('.vtabs span');
+  if (!t) return;
+  live.view = t.dataset.v;
+  drawLiveNow();
+});
 $('files').addEventListener('click', (e) => {
-  const row = e.target.closest('.row');
+  if (e.target.closest('summary')) return;
+  const row = e.target.closest('[data-p]');
   if (!row) return;
   const p = row.dataset.p;
   if (e.target.closest('.ib.skip, .ib.undo')) {
@@ -467,7 +631,9 @@ function onPython(line) {
     if (line.startsWith('@@ev ')) return onEvent(JSON.parse(line.slice(5)));
   } catch (e) { logLine('unreadable line from the analysis: ' + line.slice(0, 300)); return; }
   const m = /^@@ ([\d.]+) (-?\d+) (.*)$/.exec(line);     // "@@ 0.4231 312 HD DJI_0011.MP4"
-  if (m) bar(Number(m[1]), esc(m[3]).replace(/ · ([^·]+)$/, ' · <b>$1</b>'));   // the file after the last "·" in bold
+  if (m && live.files.length && live.mode !== 'place' && /^(Listening|Finding ARMED|Checking a split|Reading)/.test(m[3])) {
+    bar(Number(m[1]), 'Reading the footage');               // which file each camera is on: its lane
+  } else if (m) bar(Number(m[1]), esc(m[3]).replace(/ · ([^·]+)$/, ' · <b>$1</b>'));   // the file after the last "·" in bold
 }
 
 async function busy(fn) {
@@ -480,6 +646,7 @@ async function busy(fn) {
   resetLive();
   $('progress').hidden = false;
   $('progress').className = '';
+  $('ready').innerHTML = '';                                    // (what's ready comes back with the next selection read)
   bar(0, 'Starting…');
   const tick = () => { $('ptime').textContent = ' · ' + fmt((Date.now() - prog.t0) / 1000); };   // elapsed only
   tick();
@@ -506,15 +673,15 @@ async function busy(fn) {
 
 // ---- actions: the three buttons are a menu (the picked one is blue); Start is the only way to run one.
 const ACTIONS = {
-  build: { start: 'Start matching',
+  build: { start: 'Start matching', short: 'Select your footage, check the cameras below, then Start.',
     help: 'Select your HD, DVR and stickcam footage in the timeline (Ctrl+A for everything), set what each camera ' +
           'is below, then Start. Flights are matched, synced and laid out in recording order where the selection ' +
           "was; clips you didn't select are never changed." },
-  sync: { start: 'Start syncing',
+  sync: { start: 'Start syncing', short: 'Place each DVR or stickcam clip roughly over its HD footage, select them, then Start.',
     help: 'Place each DVR and stickcam clip roughly over its HD footage, select them in the timeline, set what each ' +
           "camera is below, then Start. Each clip is synced to the HD footage it overlaps; clips you didn't select " +
           'are never changed.' },
-  place: { start: 'Start PiP layout',
+  place: { start: 'Start PiP layout', short: 'Select the clips, set the layout below, then Start.',
     help: 'Select the clips in the timeline, set what each camera is below, then Start. Each DVR and stickcam ' +
           "clip is resized and moved as set below; clips you didn't select are never changed." },
 };
@@ -577,10 +744,21 @@ function startCheck() {
     return block(`${plural(offline.length, 'clip')} offline (${offline.slice(0, 3).map(base).join(', ')}` +
       `${offline.length > 3 ? '…' : ''}): reconnect the media in Premiere first.`);
   }
+  // PiP on and a camera in the selection on None (PiP Layout): it has to be given a layout first
+  const pipOn = action === 'place' || pipSet.on[action];
+  const unset = pipOn ? LAY_KINDS.filter((kd) => kinds.has(kd) && !laid(kd)) : [];
+  if (unset.length) {
+    const names = unset.map((kd) => ({ hd: 'the HD camera', stick: 'the stickcam', dvr: 'the DVR' })[kd]);
+    const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+    const are = `${list} ${names.length > 1 ? 'are' : 'is'} on None`;
+    return Object.assign(block(action === 'place'
+      ? `${are[0].toUpperCase() + are.slice(1)} in PiP Layout: choose ${names.length > 1 ? 'their layouts' : 'its layout'}, or leave ${names.length > 1 ? 'their' : 'its'} clips out of the selection.`
+      : `PiP Layout: ${are}. Choose ${names.length > 1 ? 'their layouts' : 'its layout'}, or untick PiP Layout.`,
+      unset.map((kd) => 'mode' + kd)), { openPip: action !== 'place' });
+  }
   if (action === 'place') {
     return [...kinds].some((kd) => laid(kd)) ? { why: '', fix }
-      : block('Nothing to lay out: select the stickcam or DVR clips (cameras on Unchanged are left as they are).',
-        groups.map((g, k) => 'sel' + k));
+      : block('Nothing to lay out: select the HD, stickcam or DVR clips.');
   }
   if ((ctx ? ctx.nsel : 0) < 2) {
     return block("Only 1 clip selected: there's nothing to sync it with. Select its HD, stickcam or DVR footage too (Ctrl+A for everything).");
@@ -617,15 +795,23 @@ function startCheck() {
 }
 function readyCheck() {
   const c = startCheck();
+  if (c.openPip && !pipUi.open && !prog.running && typeof drawPip === 'function') { pipUi.open = true; drawPip(); }
   const roles = Object.values(rolesNow());
   $('camgo').disabled = prog.running || !roles.length || !!c.why;
   $('camgo').title = !roles.length ? EMPTY_MSG : c.why || '';
+  const R_ = rolesNow(), cnt = { dvr: 0, hd: 0, stick: 0 };
+  cams.groups.forEach((g) => { if (cnt[R_[g.key]] !== undefined) cnt[R_[g.key]] += g.clips; });
+  const have = [['dvr', 'DVR'], ['hd', 'HD'], ['stick', 'stickcam']].filter(([k]) => cnt[k]).map(([k, n]) => `${cnt[k]} ${n}`);
+  const listed = have.length > 1 ? have.slice(0, -1).join(', ') + ' and ' + have[have.length - 1] : have.join('');
+  $('ready').innerHTML = prog.running ? '' : !roles.length ? esc(EMPTY_MSG) : c.why ? ''
+    : `<b>Ready</b> · ${esc(listed)} clip${have.length === 1 && (cnt.dvr + cnt.hd + cnt.stick) === 1 ? '' : 's'}`;
   const text = c.why || c.note || '';
   $('camwhy').innerHTML = text ? `<div class="bwhy${c.why ? '' : ' note'}">${c.why ? WARN_SVG : INFO_SVG}<span>${esc(text)}</span></div>` : '';
   document.querySelectorAll('#camlist .fixme').forEach((el) => el.classList.remove('fixme'));
   if (!prog.running) {
     (c.fix || []).forEach((f) => {
       const el = document.querySelector(f.startsWith('snd') ? `#camlist button.snd[data-k="${f.slice(3)}"]`
+        : f.startsWith('mode') ? `#pipbox select.mode[data-kind="${f.slice(4)}"]`       // a PiP row's layout
         : `#camlist select[data-k="${f.slice(3)}"]`);
       if (el) el.classList.add('fixme');
     });
@@ -643,9 +829,9 @@ function drawPicker() {
       return `<div class="cam"><span class="nm"><b>${esc(g.name)}</b>
       <span class="sub">${g.clips} clip${g.clips === 1 ? '' : 's'} · ${esc(g.formats.join(', '))}</span>
       <span class="why" title="The folder${g.folders.length === 1 ? '' : 's'} these clips are in">${ICON_FOLDER}${esc(g.folders.join(', '))}${g.known ? '' : ' · <i>new camera</i>'}</span></span>
-      ${['hd', 'dvr', 'stick'].includes(role) ? `<button class="snd${audioKept(g.key) ? '' : ' off'}" data-k="${k}"${prog.running ? ' disabled' : ''}
-        title="${audioKept(g.key) ? "Click to take this camera's sound out of the timeline" : "Click to keep this camera's sound in the timeline"}">` +
-        `${audioKept(g.key) ? ICON_SPK + 'Sound kept' : ICON_MUTE + 'Sound removed'}</button>` : ''}
+      ${['hd', 'dvr', 'stick'].includes(role) ? `<button class="snd ico${audioKept(g.key) ? '' : ' off'}" data-k="${k}"${prog.running ? ' disabled' : ''}
+        title="${audioKept(g.key) ? "Sound kept in the timeline: click to take it out" : "Sound removed from the timeline: click to keep it"}">` +
+        `${audioKept(g.key) ? ICON_SPK : ICON_MUTE}</button>` : ''}
       <select class="role ${role || 'none'}" data-k="${k}"${prog.running ? ' disabled' : ''}>` +
       (role ? '' : '<option value="" selected disabled>Choose…</option>') +
       ROLE_OPTS.map(([v, t]) => `<option value="${v}"${v === role ? ' selected' : ''}>${t}</option>`).join('') +
@@ -663,8 +849,8 @@ function drawPicker() {
       drawPicker();
     }));
   }
-  readyCheck();
   if (typeof drawPip === 'function') drawPip();
+  readyCheck();                               // after the PiP box: its rows can be what's outlined
 }
 // still images (logos, title cards): never part of a run, and left where they are in the timeline
 const IMAGE_RE = '\\.(png|jpe?g|tiff?|psd|bmp|gif|webp|exr|dpx)$';
@@ -718,21 +904,21 @@ const SETTINGS_FILE = path.join(APP_DIR, 'panel_settings.json');
 const ANCHORS = { tl: [0, 0], tc: [0.5, 0], tr: [1, 0], ml: [0, 0.5], c: [0.5, 0.5], mr: [1, 0.5],
                   bl: [0, 1], bc: [0.5, 1], br: [1, 1] };
 const ANCHOR_NAME = { tl: 'Top-left', tc: 'Top-centre', tr: 'Top-right', ml: 'Middle-left', c: 'Centre',
-                      mr: 'Middle-right', bl: 'Bottom-left', bc: 'Bottom-centre', br: 'Bottom-right' };
+                      mr: 'Middle-right', bl: 'Bottom-left', bc: 'Bottom-centre', br: 'Bottom-right', free: 'Custom' };
 const LAY_KINDS = ['hd', 'stick', 'dvr'];                   // listed in this order
-const MODES = [['unchanged', 'Unchanged'], ['fill', 'Fill frame'], ['fit', 'Fit frame'], ['width', 'Width']];
+const MODES = [['unchanged', 'None'], ['fill', 'Fill frame'], ['fit', 'Fit frame'], ['width', 'Free']];   // Free: placed and sized by hand (its width in px)
 const MODE_NAME = Object.fromEntries(MODES);
 // width null: the default (DVR: pip.dvr_width px; stickcam: as wide as the DVR; HD: the frame's width);
 // crop null: the default (DVR: pip.crop_top / crop_right; the others: none)
-const DEFAULT_LAY = { hd: { mode: 'unchanged', at: 'c', width: null, crop: null },
+const DEFAULT_LAY = { hd: { mode: 'fill', at: 'c', width: null, crop: null },
                       stick: { mode: 'width', at: 'bl', width: null, crop: null },
                       dvr: { mode: 'width', at: 'br', width: null, crop: null } };
 const copyOf = (o) => JSON.parse(JSON.stringify(o));
-const pipSet = { on: { build: true, sync: true }, audio: {}, lay: copyOf(DEFAULT_LAY),
+const pipSet = { on: { build: true, sync: true }, audio: {}, lay: copyOf(DEFAULT_LAY), cropOpt: {}, seen: {},
                  presets: {}, preset: { name: 'Default', changed: false } };
 try {
   const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')).pip || {};
-  ['on', 'audio', 'presets', 'preset'].forEach((k) => Object.assign(pipSet[k], saved[k] || {}));
+  ['on', 'audio', 'presets', 'preset', 'cropOpt', 'seen'].forEach((k) => Object.assign(pipSet[k], saved[k] || {}));
   if (saved.lay) LAY_KINDS.forEach((k) => Object.assign(pipSet.lay[k], saved.lay[k] || {}));
   else ['dvr', 'stick'].forEach((k) => {     // settings from before the layouts: a spot and a width
     if (!saved[k]) return;
@@ -745,10 +931,18 @@ const pipUi = { saveAs: false, del: false, msg: '', menu: false };   // the pres
 const audioKept = (key) => (key in pipSet.audio ? pipSet.audio[key] !== false : rolesNow()[key] !== 'dvr');
 function savePip() { try { fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ pip: pipSet }, null, 1)); } catch (e) {} }
 const pipCfg = () => Object.assign({ dvr_width: 970, crop_top: 0.6, crop_right: 0, dvr_size_fallback: [1280, 960] }, cfg.pip || {});
-function srcSize(kind) {                     // pixel size of the selection's camera with that role
+// pixel size of the selection's camera with that role; with none selected, the last one seen (remembered, so the
+// preview keeps its shapes when the clips are deselected), else a guess
+function srcSize(kind) {
   const roles = rolesNow();
   const g = cams.groups.find((x) => roles[x.key] === kind && x.size && x.size[0] && x.size[1]);
-  return g ? g.size : kind === 'dvr' ? pipCfg().dvr_size_fallback : kind === 'hd' ? [3840, 2160] : [1920, 1080];
+  if (g) {
+    const was = pipSet.seen[kind];
+    if (!was || was[0] !== g.size[0] || was[1] !== g.size[1]) { pipSet.seen[kind] = [g.size[0], g.size[1]]; savePip(); }
+    return g.size;
+  }
+  if (pipSet.seen[kind]) return pipSet.seen[kind];
+  return kind === 'dvr' ? pipCfg().dvr_size_fallback : kind === 'hd' ? [3840, 2160] : [1920, 1080];
 }
 const dvrDefault = () => Math.round(pipCfg().dvr_width);   // the same on-screen width whatever the DVR's resolution
 const laid = (kind) => !!pipSet.lay[kind] && pipSet.lay[kind].mode !== 'unchanged';
@@ -783,9 +977,11 @@ function placement(kind, w, h, W, H, at) {
   // the crop is on the clip's own sides (Premiere crops before it turns the clip): on screen they turn with it
   const own = [c.t / 100 * sc * h, c.r / 100 * sc * w, c.b / 100 * sc * h, c.l / 100 * sc * w];
   const [mT, mR, mB, mL] = [0, 1, 2, 3].map((i) => own[(i - q + 4) % 4]);
-  const [fx, fy] = ANCHORS[mode === 'unchanged' ? 'c' : at || L.at] || ANCHORS.c;
-  const x = fx === 0 ? vw / 2 - mL : fx === 1 ? W - vw / 2 + mR : W / 2 + (mR - mL) / 2;
-  const y = fy === 0 ? vh / 2 - mT : fy === 1 ? H - vh / 2 + mB : H / 2 + (mB - mT) / 2;
+  const spot = mode === 'unchanged' ? 'c' : at || L.at;
+  const [fx, fy] = ANCHORS[spot] || ANCHORS.c;
+  const free = spot === 'free' && L.pos;      // anywhere (Magnet): the visible part's centre is at pos
+  const x = free ? L.pos[0] * W + (mR - mL) / 2 : fx === 0 ? vw / 2 - mL : fx === 1 ? W - vw / 2 + mR : W / 2 + (mR - mL) / 2;
+  const y = free ? L.pos[1] * H + (mB - mT) / 2 : fy === 0 ? vh / 2 - mT : fy === 1 ? H - vh / 2 + mB : H / 2 + (mB - mT) / 2;
   return { sc, x, y, vw, vh, deg, crop: c, m: [mT, mR, mB, mL],
            vis: [x - vw / 2 + mL, y - vh / 2 + mT, vw - mL - mR, vh - mT - mB] };
 }
@@ -799,19 +995,46 @@ function shapeName([w, h]) {
 function presetFrom(W, H) {
   return { seq: [W, H], lay: Object.fromEntries(LAY_KINDS.map((k) => {
     const L = pipSet.lay[k];
-    return [k, { mode: L.mode, at: L.at, wrel: L.width ? L.width / W : null, crop: L.crop ? copyOf(L.crop) : null,
+    return [k, { mode: L.mode, at: L.at, pos: L.at === 'free' && L.pos ? L.pos.slice() : null,
+                 wrel: L.width ? L.width / W : null, crop: L.crop ? copyOf(L.crop) : null,
                  rot: L.rot === undefined ? null : L.rot }];
   })) };
 }
-function loadPreset(name, W) {
+function presetLay(name, W) {                  // the layout a preset gives on a sequence W px wide (null: no such preset)
   const p = pipSet.presets[name];
-  if (name !== 'Default' && !p) return;
-  LAY_KINDS.forEach((k) => {
+  if (name !== 'Default' && !p) return null;
+  return Object.fromEntries(LAY_KINDS.map((k) => {
     const q = p ? p.lay[k] || DEFAULT_LAY[k] : DEFAULT_LAY[k];
-    pipSet.lay[k] = { mode: q.mode, at: q.at, width: q.wrel ? Math.round(q.wrel * W) : q.width || null,
-                      crop: q.crop ? copyOf(q.crop) : null, rot: q.rot === undefined ? null : q.rot };
-  });
+    return [k, { mode: q.mode, at: q.at, pos: q.pos ? q.pos.slice() : null, width: q.wrel ? Math.round(q.wrel * W) : q.width || null,
+                 crop: q.crop ? copyOf(q.crop) : null, rot: q.rot === undefined ? null : q.rot }];
+  }));
+}
+function loadPreset(name, W) {
+  const lay = presetLay(name, W);
+  if (!lay) return;
+  LAY_KINDS.forEach((k) => { pipSet.lay[k] = lay[k]; });
   pipSet.preset = { name, changed: false };
+}
+// "(modified)" is worked out, not remembered: put a box back where it was and the preset is itself again
+function presetChanged(W, H) {
+  const lay = pipSet.preset.name && presetLay(pipSet.preset.name, W);
+  if (!lay) return false;
+  H = H || Math.round(W * 9 / 16);
+  // what a camera looks like with layout L: where its visible part is, its crop and its turn (None: nothing)
+  const look = (kind, L) => {
+    if (!L || L.mode === 'unchanged') return null;
+    const keep = pipSet.lay[kind];
+    pipSet.lay[kind] = L;
+    try {
+      const [w, h] = srcSize(kind), p = placement(kind, w, h, W, H);
+      return { mode: L.mode, rot: Number(L.rot) || 0, vis: p.vis, crop: cropOf(kind) };
+    } finally { pipSet.lay[kind] = keep; }
+  };
+  // the same to the eye: snapping rounds edges to whole px and trims a Fit frame crop by hundredths of a %, so a box
+  // moved away and back is the preset again, not "(modified)"
+  const same = (a, b) => (!a || !b ? a === b : a.mode === b.mode && a.rot === b.rot &&
+    a.vis.every((v, i) => Math.abs(v - b.vis[i]) <= 1.5) && ['t', 'r', 'b', 'l'].every((f) => Math.abs(a.crop[f] - b.crop[f]) <= 0.25));
+  return LAY_KINDS.some((kd) => !same(look(kd, pipSet.lay[kd]), look(kd, lay[kd])));
 }
 // ---- stills of each camera's footage, for the Crop & rotate popup (taken with ffmpeg when it opens, cached in
 // the temp folder)
@@ -846,6 +1069,9 @@ function crSummary(kind) {                      // what the Crop & rotate button
   return parts.join(' · ');
 }
 let pipMenuClose = false;
+// which side of a visible rectangle [l, t, w, h] spans the whole frame: 'w' (as wide: only its top and bottom can
+// move), 'h' (as tall: its left and right), or null
+let fullSide = () => null;
 function drawPip() {
   const box = $('pipbox');
   const noSel = !cams.groups.length;          // nothing selected: still there, to set up the next runs
@@ -854,13 +1080,31 @@ function drawPip() {
   const seq = cams.ctx && cams.ctx.seq;
   const SW = (seq && seq.width) || 1920, SH = (seq && seq.height) || 1080;
   const PW = 236, PH = Math.round(PW * SH / SW), k = PW / SW;
+  fullSide = (v) => (Math.abs(v[2] - SW) < 1 ? 'w' : Math.abs(v[3] - SH) < 1 ? 'h' : null);
   const roles = Object.values(rolesNow()), here = (kind) => noSel || roles.includes(kind);
   const dis = prog.running ? ' disabled' : '';
-  // header: the tickbox, the preset in use ("(changed)" once edited), Save when there's something to save, ⋯ menu
+  if (action !== 'place' && !pipUi.open) {
+    if (pipSet.preset.name) pipSet.preset.changed = presetChanged(SW, SH);
+    const P0 = pipSet.preset;
+    const parts = LAY_KINDS.filter((kd) => here(kd) && laid(kd)).map((kd) => {
+      const L = pipSet.lay[kd], cs = crSummary(kd).toLowerCase(), at = ANCHOR_NAME[L.at].toLowerCase();
+      return `${ROLE_NAME[kd]} ${L.mode === 'fill' ? 'fill frame' : L.mode === 'fit' ? 'fit, ' + at : at}${cs ? ', ' + cs : ''}`;
+    });
+    const sum = on ? `· preset <b>${esc(P0.name || 'not saved')}${P0.changed ? ' (modified)' : ''}</b>` +
+      (parts.length ? ' · ' + esc(parts.join(' · ')) : '') : '· off';
+    box.className = 'pipbox folded';           // the line is the frame (no second box around it)
+    box.innerHTML = `<div class="pfold"><label><input type="checkbox" id="pipon"${on ? ' checked' : ''}${dis}>PiP Layout</label>` +
+      `<span class="ps" title="${esc(sum.replace(/<[^>]+>/g, ''))}">${sum}</span><button class="pb" id="pipedit"${dis || (on ? "" : " disabled title=\"Tick PiP Layout to edit it\"")}>Edit ▾</button></div>`;
+    $('pipon').addEventListener('change', (e) => { pipSet.on[action] = e.target.checked; savePip(); drawPip(); readyCheck(); });
+    $('pipedit').addEventListener('click', () => { pipUi.open = true; drawPip(); });
+    return;
+  }
+  // header: the tickbox, the preset in use ("(modified)" once edited), Save when there's something to save, ⋯ menu
+  if (pipSet.preset.name) pipSet.preset.changed = presetChanged(SW, SH);
   const P = pipSet.preset, names = Object.keys(pipSet.presets).sort((a, b) => a.localeCompare(b));
   const named = P.name && P.name !== 'Default';
   const optLabel = (n) => esc(n) + (pipSet.presets[n] && !sameShape(pipSet.presets[n].seq, [SW, SH])
-    ? ` (${shapeName(pipSet.presets[n].seq)})` : '') + (n === P.name && P.changed ? ' (changed)' : '');
+    ? ` (${shapeName(pipSet.presets[n].seq)})` : '') + (n === P.name && P.changed ? ' (modified)' : '');
   const menu = pipUi.menu ? '<div class="pmenu">' +
     '<a data-m="saveas">Save as…</a>' + (named ? '<a data-m="rename">Rename…</a><i class="sep"></i>' +
     `<a data-m="delete" class="red">${pipUi.del ? `Click again to delete “${esc(P.name)}”` : `Delete “${esc(P.name)}”`}</a>` : '') +
@@ -874,7 +1118,8 @@ function drawPip() {
       '</select>' + (named && P.changed ? `<button class="pb pri" id="presave" title="Keep these changes in “${esc(P.name)}”"${dis}>Save</button>` : '') +
       `<button class="pb more" id="premenu" title="Save as, rename, delete"${dis}>⋯</button>${menu}`;
   const head = `<div class="phead">` + (tick ? `<label><input type="checkbox" id="pipon"${on ? ' checked' : ''}${dis}>PiP Layout</label>`
-    : '<span class="ptitle">PiP Layout</span>') + `<div class="pre">${presetCtl}</div></div>`;
+    : '<span class="ptitle">PiP Layout</span>') + `<div class="pre">${presetCtl}</div>` +
+    (action !== 'place' ? `<button class="pb fold" id="pipfold" title="Fold to one line">▴</button>` : '') + '</div>';
   const ap = pipSet.presets[P.name];
   const warn = ap && !sameShape(ap.seq, [SW, SH])
     ? `“${P.name}” was made for a ${shapeName(ap.seq)} sequence and this one is ${shapeName([SW, SH])}: sizes and spots may look off.` : '';
@@ -882,12 +1127,12 @@ function drawPip() {
   const rows = LAY_KINDS.map((kind) => {
     const L = pipSet.lay[kind], off = !here(kind), un = L.mode === 'unchanged';
     const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, SW, SH), sum = un ? '' : crSummary(kind);
-    return `<div class="crow lay${off ? ' off' : ''}"><div class="l1"><span class="who"><span class="sw ${kind}"></span>${ROLE_NAME[kind]}</span>` +
+    return `<div class="crow lay${off ? ' off' : ''}"${off ? ' title="Not in this selection: set it up for later runs"' : ''}><div class="l1"><span class="who"><span class="sw ${kind}"></span>${ROLE_NAME[kind]}</span>` +
       `<select class="mode" data-kind="${kind}"${dis}>` +
       MODES.map(([v, t]) => `<option value="${v}"${v === L.mode ? ' selected' : ''}>${t}</option>`).join('') + '</select>' +
-      (L.mode === 'width' ? `<span class="num"><input class="w" data-kind="${kind}" value="${Math.round(p.vw)}"${dis}><em>px</em></span>` : '') +
-      (!un ? `<span class="spot" title="${ANCHOR_NAME[L.at]}: drag the box in the preview to move it">${ANCHOR_NAME[L.at]}</span>` : '') +
-      (off ? '<span class="hint">not in this selection</span>' : '') +
+      (L.mode === 'width' ? `<span class="num" title="Width in px: type it, or drag a corner of the box in the preview"><em>width</em>` +
+        `<input class="w" data-kind="${kind}" value="${Math.round(p.vw)}"${dis}><em>px</em></span>` : '') +
+
       `<button class="crbtn${sum ? ' on' : ''}" data-kind="${kind}" title="${un ? 'Choose a layout for this camera to crop or turn it'
         : 'Crop and turn this camera on a still of its footage'}"${dis || (un ? ' disabled' : '')}>${ICON_CROP}<span>${sum || 'Crop & rotate'}</span></button>` +
       '</div></div>';
@@ -897,24 +1142,28 @@ function drawPip() {
     return placement(kind, sw0, sh0, SW, SH, at).vis.map((v) => v * k);
   };
   // the preview: each camera's visible part, where and how big it will be (turned)
-  const boxes = LAY_KINDS.map((kind) => {     // HD first: it lies underneath
+  const boxes = LAY_KINDS.filter((kind) => laid(kind)).map((kind) => {     // HD first: it lies underneath; None: no box
     const [sw0, sh0] = srcSize(kind), p = placement(kind, sw0, sh0, SW, SH);
-    const [l, t, w, h] = p.vis.map((v) => v * k), off = !here(kind), fixed = !laid(kind);
+    const [l, t, w, h] = p.vis.map((v) => v * k), off = !here(kind), fixed = !laid(kind), L = pipSet.lay[kind];
+    const fa = L.mode === 'fit' ? fullSide(p.vis) : null;
+    const hs = fixed || prog.running ? [] : L.mode === 'width' ? ['tl', 'tr', 'bl', 'br'] : fa === 'w' ? ['t', 'b'] : fa === 'h' ? ['l', 'r'] : [];
     return `<div class="pip ${kind}${off ? ' off' : ''}${fixed ? ' fixed' : ''}" data-kind="${kind}" ` +
-      `style="left:${l}px;top:${t}px;width:${w}px;height:${h}px"><span>` +           // the label stays upright: the badge says the turn
-      `${{ hd: 'HD', dvr: 'DVR', stick: 'Stick' }[kind]}${off ? '<small>not in selection</small>' : ''}</span>` +
-      `${p.deg ? `<b class="deg">${p.deg}°</b>` : ''}</div>`;
+      `style="left:${l}px;top:${t}px;width:${w}px;height:${h}px"><span>` +           // just the name: the dashed edge says
+      `${{ hd: 'HD', dvr: 'DVR', stick: 'Stick' }[kind]}</span>` +                     // "not in selection", its row the turn
+      hs.map((x) => `<i class="hd_ h-${x}" data-h="${x}"></i>`).join('') + '</div>';
   });
-  box.className = 'pipbox' + (tick ? (on ? '' : ' off') : ' plain');
+  // opened with Edit while PiP is off: the settings show (dimmed) so they can be set up before ticking it
+  box.className = 'pipbox' + (tick ? (on ? '' : ' offopen') : ' plain');
   box.innerHTML = head + '<div class="body">' +
     (warn ? `<div class="pipwarn">${WARN_SVG}<span>${esc(warn)}</span></div>` : '') +
     `<div class="pipgrid"><div class="piprows">${rows.join('')}</div>` +
-    `<div class="pcol"><div class="preview" id="pipprev" style="width:${PW}px;height:${PH}px">${boxes.join('')}</div>` +
-    `<div class="pipnote" id="pipnote">${esc(pipUi.msg || `${SW}×${SH} sequence · drag a box to move it`)}</div></div></div>` +
+    `<div class="pcol"><div class="preview" id="pipprev" title="Drag a box to move it, a corner or a side to resize it: it snaps to the frame and the other cameras (hold Alt to place it freely)" style="width:${PW}px;height:${PH}px">${boxes.join('')}</div>` +
+    `<div class="pipnote" id="pipnote">${esc(pipUi.msg || `${SW}×${SH}`)}</div></div></div>` +
     (noSel ? '<div class="pipnote">Nothing selected: set the layout up for your next runs.</div>' : '') + '</div>';
   pipUi.msg = '';
-  if (tick) $('pipon').addEventListener('change', (e) => { pipSet.on[action] = e.target.checked; savePip(); drawPip(); });
-  const edited = () => {                      // a change by hand: the preset in use is "(changed)"
+  if ($('pipfold')) $('pipfold').addEventListener('click', () => { pipUi.open = false; drawPip(); });
+  if (tick) $('pipon').addEventListener('change', (e) => { pipSet.on[action] = e.target.checked; if (!e.target.checked) pipUi.open = false; savePip(); drawPip(); readyCheck(); });
+  const edited = () => {                      // a change by hand: the preset in use is "(modified)"
     if (pipSet.preset.name) pipSet.preset.changed = true;
     pipUi.del = false;
     savePip(); drawPip(); readyCheck();
@@ -991,50 +1240,321 @@ function drawPip() {
       if (pipUi.menu && !e.target.closest('.pmenu, #premenu')) { pipUi.menu = false; pipUi.del = false; drawPip(); }
     });
   }
-  // drag a box: it follows the mouse, the nearest of the 9 spots lights up, and it lands there on release
-  const prev = $('pipprev');
-  prev.querySelectorAll('.pip').forEach((el) => el.addEventListener('mousedown', (e) => {
-    const kind = el.dataset.kind;
-    if (prog.running || !laid(kind)) return;
-    e.preventDefault();
-    const x0 = e.clientX, y0 = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop;
-    el.classList.add('dragging');
-    const ghost = document.createElement('div');
-    ghost.className = 'ghost';
-    prev.appendChild(ghost);
-    const dots = Object.keys(ANCHORS).map((at) => {
-      const d = document.createElement('div');
-      const [fx, fy] = ANCHORS[at];
-      d.className = 'snap';
-      d.style.left = `${fx * PW}px`;
-      d.style.top = `${fy * PH}px`;
-      prev.appendChild(d);
-      return [at, d];
+  // Drag a box to move it, a handle to resize it: anywhere, snapping to the frame's edges and centre lines and to
+  // the other cameras' edges and centres (hold Alt: no snapping).
+  // Resizing keeps what the box is lined up with: centred, it grows from its centre on that axis; touching an
+  // edge of the frame, that edge stays; else the side opposite the one pulled stays. Fit frame: the clip spans the
+  // frame one way, so only its other two sides move, cropping the clip by the same amount on both of its sides (its
+  // picture stays centred). Fill frame: the 9 spots.
+  const prev = $('pipprev'), SNAP = 6 / k;     // 6 preview px, in sequence px
+  const visOf = (kind) => { const [sw0, sh0] = srcSize(kind); return placement(kind, sw0, sh0, SW, SH).vis; };
+  // What a box snaps to. Its edges: the frame's edges and centre lines and the other boxes' edges (xs / ys); its
+  // centre: the frame's centre lines and the other boxes' centres (cxs / cys). An edge never snaps to a centre or
+  // the other way round: each pairing is a position of its own a few px away, and those flickered near a spot.
+  const targets = (kind) => {
+    const xs = [0, SW / 2, SW], ys = [0, SH / 2, SH], cxs = [SW / 2], cys = [SH / 2];
+    LAY_KINDS.forEach((o) => {
+      if (o === kind || !laid(o)) return;          // every box, dashed (not in the selection) too; None has none
+      const [l, t, w, h] = visOf(o);
+      xs.push(l, l + w); ys.push(t, t + h); cxs.push(l + w / 2); cys.push(t + h / 2);
     });
-    let best = pipSet.lay[kind].at;
+    // where the preset in use has this camera: moved or resized back near it, it locks onto it exactly (and the
+    // preset is itself again, not "(modified)")
+    const P = pipSet.preset.name ? presetLay(pipSet.preset.name, SW) : null, L = pipSet.lay[kind];
+    const own = { x: [], y: [], cx: [], cy: [] };
+    if (P && P[kind] && P[kind].mode === L.mode && L.mode !== 'unchanged') {
+      pipSet.lay[kind] = P[kind];
+      try {
+        const [l, t, w, h] = visOf(kind);
+        own.x = [l, l + w]; own.y = [t, t + h]; own.cx = [l + w / 2]; own.cy = [t + h / 2];
+        xs.push(l, l + w); ys.push(t, t + h); cxs.push(l + w / 2); cys.push(t + h / 2);
+      } finally { pipSet.lay[kind] = L; }
+    }
+    return { xs, ys, cxs, cys, own };
+  };
+  // The snap for one axis: edges = the box's [start, centre, end], each [value, offset to apply]; ts: the edge
+  // targets, cs: the centre ones. { d, at: [targets], hold: [[edge, target]] } or null. An edge in reach wins over
+  // the centre (one position near a corner, wherever the box was grabbed). Snaps landing within 2 px of each other
+  // are one position (a box that fits a gap: its top and bottom both hold): it goes by the first edge (top / left),
+  // and every edge that holds there gets its guide. The preset's own spot (oe / oc: its edges / centre) is a
+  // target only where nothing real (the frame, another camera) is in reach a different way: it never pulls a box
+  // off a real edge, a gap or a centre line.
+  // t is the preset's own spot only (no real target there too)
+  const only = (t, list, os) => os.some((o) => Math.abs(o - t) < 1e-6) && list.filter((x) => Math.abs(x - t) < 1e-6).length === 1;
+  // a resize's snap, from the targets in reach ({ d, t, dir, own }): the closest real one; the preset's own spot
+  // only when nothing real is in reach, or where it is the same position as the real one (then exactly as saved)
+  const pickSize = (cands) => {
+    if (!cands.length) return null;
+    const min = (a) => a.reduce((x, y) => (y.d < x.d ? y : x)), real = cands.filter((c) => !c.own);
+    if (!real.length) return min(cands);
+    const rb = min(real), near = cands.filter((c) => c.own && c.dir === rb.dir && Math.abs(c.t - rb.t) <= 2);
+    return near.length ? min(near) : rb;
+  };
+  const nearest = (edges, ts, cs, oe = [], oc = []) => {
+    let all = [];
+    edges.forEach(([e, f], i) => (i === 1 ? cs : ts).forEach((t) => {
+      const dist = Math.abs(t - e);
+      if (dist <= SNAP) all.push({ i, dist, d: f(t), t, own: i === 1 ? only(t, cs, oc) : only(t, ts, oe) });
+    }));
+    if (all.some((c) => c.i !== 1)) all = all.filter((c) => c.i !== 1);
+    const real = all.filter((c) => !c.own);
+    if (real.length) {                         // the preset's spot only where it is the same position as a real one
+      const rb = real.reduce((a, b) => (b.dist < a.dist ? b : a));
+      all = all.filter((c) => !c.own || Math.abs(c.d - rb.d) <= 2);
+    }
+    if (!all.length) return null;
+    const best = all.reduce((a, b) => (b.dist < a.dist ? b : a));
+    const same = all.filter((c) => Math.abs(c.d - best.d) <= 2);
+    const pick = same.reduce((a, b) => (b.i < a.i || (b.i === a.i && b.dist < a.dist) ? b : a));
+    // where it lands, every target an edge meets holds and shows its guide, in reach or not (the same spot always
+    // shows the same guides); centre lines only when it went by its centre
+    const hold = [];
+    edges.forEach(([e], i) => {
+      if ((i === 1) !== (pick.i === 1)) return;
+      (i === 1 ? cs : ts).forEach((t) => { if (Math.abs(t - (e + pick.d)) <= 2) hold.push([i, t]); });
+    });
+    return { d: pick.d, at: [...new Set(hold.map(([, t]) => t))], hold };
+  };
+  const clear = () => prev.querySelectorAll('.guide, .snap, .ghost, .sz').forEach((g) => g.remove());
+  const guide = (dir, v) => {
+    const g = document.createElement('div');
+    g.className = 'guide ' + dir;
+    // on the last pixel inside at the frame's right / bottom edge (one past it would be clipped)
+    g.style[dir === 'v' ? 'left' : 'top'] = `${Math.max(0, Math.min(v * k, (dir === 'v' ? PW : PH) - 1))}px`;
+    prev.appendChild(g);
+  };
+  const tag = (el, txt) => {
+    const s = document.createElement('div');
+    s.className = 'sz'; s.textContent = txt;
+    s.style.left = `${el.offsetLeft + 3}px`; s.style.top = `${el.offsetTop + 3}px`;
+    prev.appendChild(s);
+  };
+  const show = (el, kind) => {
+    const [l, t, w, h] = visOf(kind).map((v) => v * k);
+    Object.assign(el.style, { left: `${l}px`, top: `${t}px`, width: `${w}px`, height: `${h}px` });
+  };
+  // a free box that lands exactly on one of the 9 spots takes its name
+  const settle = (kind) => {
+    const L = pipSet.lay[kind];
+    if (L.at !== 'free') return;
+    const v = visOf(kind);
+    for (const at of Object.keys(ANCHORS)) {
+      L.at = at;
+      if (visOf(kind).every((x, i) => Math.abs(x - v[i]) < 0.5)) { delete L.pos; return; }
+    }
+    L.at = 'free';
+  };
+  const drag = (move, up) => {
+    const stop = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', stop); clear(); up(); };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', stop);
+  };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const snapshot = (L) => [L.at, L.pos || null, L.width || null, L.crop || null];
+  const finish = (kind, before) => {
+    settle(kind);
+    if (!same(before, snapshot(pipSet.lay[kind]))) edited(); else drawPip();
+  };
+  // Fill frame: the 9 spots (it follows the mouse, the nearest spot lights up, and it lands there on release)
+  const spotMove = (el, kind, e) => {
+    const x0 = e.clientX, y0 = e.clientY, l0 = el.offsetLeft, t0 = el.offsetTop, before = snapshot(pipSet.lay[kind]);
+    const rect = (at) => { const [sw0, sh0] = srcSize(kind); return placement(kind, sw0, sh0, SW, SH, at).vis.map((v) => v * k); };
+    let best = pipSet.lay[kind].at in ANCHORS ? pipSet.lay[kind].at : 'c';
     const move = (ev) => {
+      clear();
+      const ghost = document.createElement('div');
+      ghost.className = 'ghost';
+      prev.appendChild(ghost);
+      Object.keys(ANCHORS).forEach((at) => {
+        const d = document.createElement('div'), [fx, fy] = ANCHORS[at];
+        d.className = 'snap' + (at === best ? ' on' : '');
+        d.style.left = `${fx * PW}px`; d.style.top = `${fy * PH}px`;
+        prev.appendChild(d);
+      });
       const l = l0 + ev.clientX - x0, t = t0 + ev.clientY - y0;
-      el.style.left = `${l}px`;
-      el.style.top = `${t}px`;
+      el.style.left = `${l}px`; el.style.top = `${t}px`;
       best = Object.keys(ANCHORS).reduce((b, at) => {
-        const [al, aT] = rect(kind, at), [bl_, bt] = rect(kind, b);
+        const [al, aT] = rect(at), [bl_, bt] = rect(b);
         return Math.hypot(al - l, aT - t) < Math.hypot(bl_ - l, bt - t) ? at : b;
       }, best);
-      const [gl, gt, gw, gh] = rect(kind, best);
+      const [gl, gt, gw, gh] = rect(best);
       Object.assign(ghost.style, { left: `${gl}px`, top: `${gt}px`, width: `${gw}px`, height: `${gh}px` });
-      dots.forEach(([at, d]) => d.classList.toggle('on', at === best));
-      $('pipnote').textContent = ANCHOR_NAME[best];
+      prev.querySelectorAll('.snap').forEach((d, i) => d.classList.toggle('on', Object.keys(ANCHORS)[i] === best));
     };
-    const up = () => {
-      document.removeEventListener('mousemove', move);
-      document.removeEventListener('mouseup', up);
-      const was = pipSet.lay[kind].at;
-      pipSet.lay[kind].at = best;
-      if (best !== was) edited(); else drawPip();
-    };
-    document.addEventListener('mousemove', move);
-    document.addEventListener('mouseup', up);
+    drag(move, () => { pipSet.lay[kind].at = best; delete pipSet.lay[kind].pos; finish(kind, before); });
     move(e);
+  };
+  // anywhere, its edges and centre held by the frame's and the other cameras'
+  // Snapped edges cover their target with no gap in the render: an edge meeting another box or a frame edge on a
+  // fraction of a pixel leaves a faint line of background there. So a start edge goes to the pixel at or before
+  // its target, an end edge to the pixel at or after it, and a box that fits a gap (both edges hold) grows by up
+  // to a pixel to cover it: neighbours overlap by under a pixel instead.
+  // own: the preset's own edges for this camera, where it goes back exactly as saved (no rounding, not a gap)
+  const cover = (s_, lo, len, own) => {      // [new start, new length] on one axis, or null (no edge held)
+    if (!s_) return null;
+    const isOwn = (t) => own.some((o) => Math.abs(o - t) < 1e-6);
+    const st0 = s_.hold.filter(([i]) => i === 0).map(([, t]) => t), en0 = s_.hold.filter(([i]) => i === 2).map(([, t]) => t);
+    const st = st0.filter((t) => !isOwn(t)), en = en0.filter((t) => !isOwn(t));
+    if (!st.length && !en.length) {             // back on its saved spot only
+      if (st0.length) return [st0[0], len, false, 'start'];
+      if (en0.length) return [en0[0] - len, len, false, 'end'];
+      return null;
+    }
+    if (st.length && en.length) {
+      const a = Math.floor(Math.min(...st) + 1e-6), b = Math.ceil(Math.max(...en) - 1e-6);
+      return [a, b - a, true];                 // the gap: grown to it if smaller, centred on it either way
+    }
+    if (st.length) return [Math.floor(Math.min(...st) + 1e-6), len, false, 'start'];
+    if (en.length) return [Math.ceil(Math.max(...en) - 1e-6) - len, len, false, 'end'];
+    return null;                                // the centre only
+  };
+  // anywhere, its edges and centre held by the frame's and the other cameras'
+  const freeMove = (el, kind, e) => {
+    const L = pipSet.lay[kind], before = snapshot(L), v0 = visOf(kind), T = targets(kind);
+    // a box as wide (tall) as the frame only slides the other way: no snapping or guides across
+    const lockX = v0[2] >= SW - 1, lockY = v0[3] >= SH - 1;
+    const x0 = e.clientX, y0 = e.clientY, [, , w, h] = v0;
+    const wb = widthOf(kind, SW), crop0 = L.crop ? copyOf(L.crop) : null;
+    const [sw0, sh0] = srcSize(kind), p0 = placement(kind, sw0, sh0, SW, SH);
+    const q = ((Math.round((Number(L.rot) || 0) / 90) % 4) + 4) % 4, cs0 = toScreen(cropOf(kind), q);
+    const move = (ev) => {
+      clear();
+      L.width = before[2]; L.crop = crop0 ? copyOf(crop0) : null;   // as it was: a fit below may grow it
+      let l = lockX ? v0[0] : v0[0] + (ev.clientX - x0) / k, t = lockY ? v0[1] : v0[1] + (ev.clientY - y0) / k;
+      let W_ = w, H_ = h;
+      // kept in the frame before snapping: pushed past an edge, it sits on that edge and snaps (guide shown) there
+      l = Math.min(Math.max(l, Math.min(0, SW - w)), Math.max(0, SW - w));
+      t = Math.min(Math.max(t, Math.min(0, SH - h)), Math.max(0, SH - h));
+      if (!ev.altKey) {
+        const sx = lockX ? null : nearest([[l, (x) => x - l], [l + w / 2, (x) => x - l - w / 2], [l + w, (x) => x - l - w]], T.xs, T.cxs, T.own.x, T.own.cx);
+        const sy = lockY ? null : nearest([[t, (y) => y - t], [t + h / 2, (y) => y - t - h / 2], [t + h, (y) => y - t - h]], T.ys, T.cys, T.own.y, T.own.cy);
+        if (sx) { l += sx.d; sx.at.forEach((v) => guide('v', v)); }
+        if (sy) { t += sy.d; sy.at.forEach((v) => guide('h', v)); }
+        const cx = cover(sx, l, w, T.own.x), cy = cover(sy, t, h, T.own.y);
+        const g = Math.max(cx && cx[2] ? cx[1] / w : 1, cy && cy[2] ? cy[1] / h : 1);
+        if (g > 1 + 1e-9 && L.mode === 'width') {          // Free: a little wider (its shape kept)
+          L.width = Math.ceil(wb * g - 1e-6);
+          const g2 = L.width / wb;
+          W_ = w * g2; H_ = h * g2;
+        } else if (g > 1 + 1e-9 && L.mode === 'fit') {    // Fit frame: a little less crop on its free sides
+          const vert = lockX, [a_, b_] = vert ? ['t', 'b'] : ['l', 'r'], full = vert ? p0.vh : p0.vw;
+          const need = (vert ? cy : cx)[1], total = Math.max(0, 100 * (1 - need / full)), dl = (total - cs0[a_] - cs0[b_]) / 2;
+          let na = Math.max(0, cs0[a_] + dl), nb = Math.max(0, total - na);
+          na = Math.max(0, total - nb);
+          const fl = (v) => Math.floor(v * 100) / 100;      // rounded down: never less than the gap
+          L.crop = toOwn(Object.assign({}, cs0, { [a_]: fl(na), [b_]: fl(nb) }), q);
+          const nv = visOf(kind);
+          W_ = nv[2]; H_ = nv[3];
+        }
+        // where each axis starts now: a held edge where cover says, else grown around where it was
+        // grown (a gap on the other axis): a held start stays, a held end stays
+        if (cx) l = cx[2] ? cx[0] + (cx[1] - W_) / 2 : cx[3] === 'start' ? cx[0] : cx[0] + w - W_;
+        else l -= (W_ - w) / 2;
+        if (cy) t = cy[2] ? cy[0] + (cy[1] - H_) / 2 : cy[3] === 'start' ? cy[0] : cy[0] + h - H_;
+        else t -= (H_ - h) / 2;
+      }
+      l = Math.min(Math.max(l, Math.min(0, SW - W_)), Math.max(0, SW - W_));   // stays in the frame
+      t = Math.min(Math.max(t, Math.min(0, SH - H_)), Math.max(0, SH - H_));
+      L.at = 'free'; L.pos = [(l + W_ / 2) / SW, (t + H_ / 2) / SH];
+      show(el, kind);
+    };
+    drag(move, () => finish(kind, before));
+  };
+  // What stays while a box is resized, on one axis (lo: its start, len: its length, S: the frame's): 0.5 its centre
+  // (centred in the frame), 0 its start, 1 its end (touching that edge of the frame), else the side not pulled
+  const hold = (lo, len, S, pulledStart) => (Math.abs(lo + len / 2 - S / 2) < 1 ? 0.5 : Math.abs(lo) < 1 ? 0
+    : Math.abs(lo + len - S) < 1 ? 1 : pulledStart ? 1 : 0);
+  // the new length on an axis for a mouse move of dm (sign: +1 pulling the end side, -1 the start side)
+  const grow = (len, fa, dm, sign) => len + (fa === 0.5 ? 2 : 1) * dm * sign;
+  // the length that puts the moving edge on target t (null: t isn't on the side that moves)
+  const toward = (t, lo, len, fa) => (fa === 0.5 ? 2 * Math.abs(t - (lo + len / 2)) : fa === 0 ? (t > lo ? t - lo : null)
+    : (t < lo + len ? lo + len - t : null));
+  const centreOf = (lo, len, fa, n) => (fa === 0.5 ? lo + len / 2 : fa === 0 ? lo + n / 2 : lo + len - n / 2);
+  // Width: the clip's shape kept; it grows or shrinks as held above
+  const resize = (el, kind, e, hn) => {
+    const L = pipSet.lay[kind], before = snapshot(L), v0 = visOf(kind), w0 = widthOf(kind, SW);
+    const fx = hold(v0[0], v0[2], SW, hn[1] === 'l'), fy = hold(v0[1], v0[3], SH, hn[0] === 't');
+    const sx = hn[1] === 'r' ? 1 : -1, sy = hn[0] === 'b' ? 1 : -1;
+    const x0 = e.clientX, y0 = e.clientY, T = targets(kind);
+    const move = (ev) => {
+      clear();
+      let f = Math.max(grow(v0[2], fx, (ev.clientX - x0) / k, sx) / v0[2], grow(v0[3], fy, (ev.clientY - y0) / k, sy) / v0[3]), snapped = false;
+      if (!ev.altKey) {                         // the size that puts a moving edge on a target, if one is close
+        const cands = [];
+        [[T.xs, v0[0], v0[2], fx, 'v', T.own.x], [T.ys, v0[1], v0[3], fy, 'h', T.own.y]].forEach(([ts, lo, len, fa, dir, os]) => ts.forEach((t) => {
+          const n = toward(t, lo, len, fa);
+          if (n === null || n < len * 0.03) return;
+          const d = Math.abs(n / len - f) * len / (fa === 0.5 ? 2 : 1);
+          if (d <= SNAP) cands.push({ d, fc: n / len, t, dir, own: only(t, ts, os) });
+        }));
+        const best = pickSize(cands);
+        if (best) { f = best.fc; guide(best.dir, best.t); }
+        snapped = !!best;
+      }
+      // snapped: rounded up, so the pulled edge covers its target (no line of background in the render)
+      L.width = Math.max(16, (snapped ? Math.ceil(w0 * Math.max(0.03, f) - 1e-6) : Math.round(w0 * Math.max(0.03, f))));
+      const g = L.width / w0;
+      L.at = 'free';
+      L.pos = [centreOf(v0[0], v0[2], fx, v0[2] * g) / SW, centreOf(v0[1], v0[3], fy, v0[3] * g) / SH];
+      show(el, kind);
+      const inp = box.querySelector(`input.w[data-kind="${kind}"]`);
+      if (inp) inp.value = L.width;
+      tag(el, `${L.width} px`);
+    };
+    drag(move, () => {
+      if (kind === 'dvr' && L.width === dvrDefault()) L.width = null;   // the default stays "default"
+      finish(kind, before);
+    });
+  };
+  // Fit frame: its two free sides, held as above; the clip is cropped by the same amount on both of its sides,
+  // so its picture stays centred in the box (its size doesn't change)
+  const cropSides = (el, kind, e, hn) => {
+    const L = pipSet.lay[kind], before = snapshot(L), v0 = visOf(kind), T = targets(kind);
+    const [sw0, sh0] = srcSize(kind), p0 = placement(kind, sw0, sh0, SW, SH);
+    const q = ((Math.round((Number(L.rot) || 0) / 90) % 4) + 4) % 4, cs0 = toScreen(cropOf(kind), q);
+    const vert = hn === 't' || hn === 'b', [a, b] = vert ? ['t', 'b'] : ['l', 'r'];
+    const lo = vert ? v0[1] : v0[0], len = vert ? v0[3] : v0[2], S = vert ? SH : SW;
+    const fa = hold(lo, len, S, hn === 't' || hn === 'l'), sign = hn === 'b' || hn === 'r' ? 1 : -1;
+    const full = vert ? p0.vh : p0.vw, other = vert ? v0[0] + v0[2] / 2 : v0[1] + v0[3] / 2;
+    const m0 = vert ? e.clientY : e.clientX, ts = vert ? T.ys : T.xs;
+    const move = (ev) => {
+      clear();
+      let n = grow(len, fa, ((vert ? ev.clientY : ev.clientX) - m0) / k, sign), snapped = false;
+      if (!ev.altKey) {
+        const cands = [], os = vert ? T.own.y : T.own.x;
+        ts.forEach((t) => {
+          const nt = toward(t, lo, len, fa);
+          if (nt === null) return;
+          const d = Math.abs(nt - n) / (fa === 0.5 ? 2 : 1);
+          if (d <= SNAP) cands.push({ d, nt, t, dir: 0, own: only(t, ts, os) });
+        });
+        const best = pickSize(cands);
+        if (best) { n = best.nt; guide(vert ? 'h' : 'v', best.t); }
+        snapped = !!best;
+      }
+      const size = Math.min(full, Math.max(full * 0.06, n));
+      const total = 100 * (1 - size / full), dl = (total - cs0[a] - cs0[b]) / 2;
+      let na = Math.max(0, cs0[a] + dl), nb = Math.max(0, total - na);
+      na = Math.max(0, total - nb);
+      const rd = (v) => (snapped ? Math.floor(v * 100) / 100 : Math.round(v * 10) / 10);   // snapped: never short of it
+      const cs = Object.assign({}, cs0, { [a]: rd(na), [b]: rd(nb) });
+      L.crop = toOwn(cs, q);
+      const c = centreOf(lo, len, fa, size);
+      L.at = 'free';
+      L.pos = vert ? [other / SW, c / SH] : [c / SW, other / SH];
+      show(el, kind);
+      tag(el, `crop ${a === 't' ? 'top / bottom' : 'left / right'} ${Math.round(total)} %`);
+    };
+    drag(move, () => { settleCrop(kind); finish(kind, before); });
+  };
+  prev.querySelectorAll('.pip').forEach((el) => el.addEventListener('mousedown', (e) => {
+    const kind = el.dataset.kind, L = pipSet.lay[kind];
+    if (prog.running || !laid(kind)) return;
+    e.preventDefault();
+    el.classList.add('dragging');
+    const h = e.target.closest('.hd_');
+    if (h) return /^[tblr]$/.test(h.dataset.h) ? cropSides(el, kind, e, h.dataset.h) : resize(el, kind, e, h.dataset.h);
+    if (L.mode !== 'fill') freeMove(el, kind, e); else spotMove(el, kind, e);
   }));
 }
 
@@ -1046,7 +1566,8 @@ const cropEd = { st: null, el: null };
 function openCropEditor(kind) {
   const L = pipSet.lay[kind], paths = cameraPaths(kind), rot = ((Number(L.rot) || 0) % 360 + 360) % 360;
   const first = paths[0] && stills[paths[0]] && stills[paths[0]] !== 'loading' ? stills[paths[0]] : null;
-  cropEd.st = { kind, rot, scr: toScreen(cropOf(kind), rot / 90), sym: true, keep: false, paths, pi: 0, ti: 0,
+  const opt = Object.assign({ sym: true, keep: false }, pipSet.cropOpt[kind] || {});   // as left last time, per camera
+  cropEd.st = { kind, rot, scr: toScreen(cropOf(kind), rot / 90), sym: !!opt.sym, keep: !!opt.keep, paths, pi: 0, ti: 0,
                 img: first, label: first ? `still from ${base(paths[0])}` : paths.length ? 'Taking a still…' : '', busy: false };
   if (!cropEd.el) {
     cropEd.el = document.createElement('div');
@@ -1074,9 +1595,19 @@ async function loadStill() {                    // the still for the clip / posi
   st.label = file ? `still from ${base(p)} at ${fmt(t)}` : `couldn't take a still from ${base(p)}`;
   drawCropEditor();
 }
+function settleCrop(kind) {                   // a crop equal to the camera's default is stored as none
+  const L = pipSet.lay[kind];
+  if (!L.crop) return;
+  const c = L.crop;
+  L.crop = null;
+  const d = cropOf(kind);
+  if (!['t', 'r', 'b', 'l'].every((f) => Math.abs((c[f] || 0) - d[f]) < 0.05)) L.crop = c;
+}
 function closeCropEditor(save) {
   const st = cropEd.st;
   if (!st) return;
+  pipSet.cropOpt[st.kind] = { sym: st.sym, keep: st.keep };   // kept however it's closed
+  savePip();
   if (save) {
     const L = pipSet.lay[st.kind], r1 = (v) => Math.round(v * 10) / 10;
     const own = toOwn(st.scr, st.rot / 90), before = JSON.stringify([L.crop, L.rot || null]);
@@ -1217,10 +1748,11 @@ function selectAction(a) {
   if (prog.running) return;
   action = a;
   ['build', 'sync', 'place'].forEach((b) => $(b).classList.toggle('primary', b === a));
-  $('actionhelp').textContent = ACTIONS[a].help;
+  $('actionhelp').textContent = ACTIONS[a].short;
+  $('actionhelp').title = ACTIONS[a].help;
   $('camgo').textContent = ACTIONS[a].start;
-  readyCheck();
   drawPip();
+  readyCheck();
   refreshCams(true);                         // Sync looks at the clips the selection overlaps too
 }
 ['build', 'sync', 'place'].forEach((b) => $(b).addEventListener('click', () => selectAction(b)));
@@ -1275,7 +1807,7 @@ async function runSync(roles, ctx) {
 }
 
 // PiP Layout: each clip laid out as its camera's layout says (fill / fit the frame, or its width in px at
-// its spot, flush with the frame's edges) and cropped. Cameras on Unchanged are left as they are.
+// its spot, flush with the frame's edges) and cropped. A camera on None can't be in the selection (Start is off).
 // clips: [[{ id, path }, 'hd' | 'dvr' | 'stick']] in sequence seq. Returns the failures.
 async function corner(seq, clips) {
   const sizes = {};
@@ -1313,7 +1845,7 @@ async function runPlace(roles, ctx) {
   const role = roleOfPath();
   const sel = seq.clips.filter((c) => c.kind === 'video' && c.path && c.selected);
   const clips = LAY_KINDS.filter(laid).flatMap((kind) => sel.filter((c) => role[c.path] === kind).map((c) => [c, kind]));
-  if (!clips.length) return status('Nothing to lay out: select DVR or stickcam clips (cameras on Unchanged are left as they are).', 'blocked');
+  if (!clips.length) return status('Nothing to lay out: select the HD, stickcam or DVR clips.', 'blocked');
   setFiles(clips.map(([c, k]) => ({ p: c.path, r: k })));
   const bad = await corner(seq, clips);
   status(`${clips.length - bad.length} laid out` + (bad.length ? `; not done: ${bad.join(', ')}.` : '.'),
@@ -1360,12 +1892,14 @@ async function runBuild(roles, ctx) {
     if (push.startsWith('ok')) {
       const secs = Math.round(Number(push.slice(4)) / tpf / fps);
       if (secs > 0) note = ` The clips after them were pushed ${secs} s later to make room.`;
-    } else if (push.startsWith('blocked')) {
+    } else {                           // can't push them (a clip runs across that spot, or Premiere said no):
+      // the selected clips are already out, so they go after the end of the sequence instead of nowhere
       const end = Math.ceil(Number(await evalES('fpv_seqEnd()')) / tpf);
-      base0 = end + gapF;
-      note = ` They went after the end of the sequence: ${push.slice(9)}, so the later clips couldn't be pushed.`;
-    } else {
-      throw new Error(push);
+      base0 = (Number.isFinite(end) ? end : base0 + span) + gapF;
+      note = push.startsWith('blocked')
+        ? ` They went after the end of the sequence: ${push.slice(9)}, so the later clips couldn't be pushed.`
+        : ` They went after the end of the sequence: the later clips couldn't be pushed (${push}).`;
+      if (!push.startsWith('blocked')) logLine('push: ' + push);
     }
   }
   const topTrack = Math.max(...res.placements.map((p) => p.track));
@@ -1377,14 +1911,25 @@ async function runBuild(roles, ctx) {
   // DVRs first, so the HD sound wins wherever the DVR sound landed on the same audio track
   const order = res.placements.filter((p) => p.track > 1).concat(res.placements.filter((p) => p.track === 1));
   const ends = {};                                  // per track: end of the piece just placed
+  const notPut = [];                                // one clip Premiere wouldn't take back doesn't stop the others
   let n = 0;
   for (const p of order) {
     bar(n / order.length, `Placing ${++n}/${order.length}: <b>${esc(base(p.path))}</b>`);
     const ticks = p.after_previous && ends[p.track] !== undefined ? ends[p.track] : (base0 + p.start) * tpf;
-    const out = String(await evalES(`fpv_put(${JSON.stringify(p.path)}, ${p.track - 1}, ${ticks})`));
-    if (!out.startsWith('ok')) throw new Error(`${base(p.path)}: ${out}`);
+    let out;
+    try { out = String(await evalES(`fpv_put(${JSON.stringify(p.path)}, ${p.track - 1}, ${ticks})`)); } catch (e) { out = 'error: ' + e.message; }
+    if (!out.startsWith('ok')) { notPut.push(base(p.path)); logLine(`put back ${base(p.path)}: ${out}`); continue; }
     ends[p.track] = Number(out.slice(4));
     if (!p.after_previous && syncedPaths.has(p.path)) { live.synced++; drawLive(); }
+  }
+  if (notPut.length && notPut.length === order.length) {     // Premiere took nothing back: say so plainly
+    throw new Error("Premiere wouldn't take any clip back into the timeline (" + notPut.slice(0, 2).join(', ') + '…). ' +
+      'They are all still in the Project panel: Ctrl+Z in Premiere puts the sequence back as it was.');
+  }
+  let putWarn = '';
+  if (notPut.length) {
+    putWarn = `${plural(notPut.length, 'clip')} couldn't be put back in the timeline (${notPut.slice(0, 3).join(', ')}` +
+      `${notPut.length > 3 ? '…' : ''}): ${notPut.length === 1 ? "it's" : "they're"} still in the Project panel, drag ${notPut.length === 1 ? 'it' : 'them'} back in.`;
   }
   const from = base0 * tpf, to = (base0 + span + 1) * tpf;
   bar(1, 'Removing the sound you turned off');
@@ -1442,6 +1987,7 @@ async function runBuild(roles, ctx) {
   if (baseKind === 'DVR' && !sticks.length && res.report.some((r) => r.stick) && (res.no_mic || []).length) {
     warnLine("No goggles-mic sound on the DVR clips: without HD footage the stickcam can't be lined up.");
   }
+  if (putWarn) warnLine(putWarn);
 }
 
 selectAction('build');
