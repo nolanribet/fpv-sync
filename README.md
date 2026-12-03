@@ -8,28 +8,17 @@
 
 <p align="center"><img src="demo.gif" width="880" alt="FPV Sync in Premiere Pro: a session's footage dumped in the timeline, Match & Sync, then every flight synced with the DVR picture-in-picture"></p>
 
-A Premiere Pro panel that lines up your **HD camera** footage, your **stickcam** (a camera filming your hands on the radio) and your **analog FPV DVR** recordings, then lays out the picture-in-picture for you. Drop a whole session in the timeline at once: it works out which clips belong to which flight and syncs them to the frame.
+A Premiere Pro panel that syncs your **HD camera** footage, your **stickcam** and your **analog FPV DVR** recordings, then lays out the picture-in-picture for you. Drop a whole session in the timeline at once: it works out which clips belong to which flight and syncs them to the frame.
 
 ## What it syncs
 
-**Any pilot, digital or analog, can sync their HD camera and their stickcam.** Analog pilots can add their goggles' DVR on top.
-
-| Your footage | What FPV Sync does |
-|---|---|
-| **HD camera + stickcam** · digital or analog | Lines up the stickcam with the HD footage by sound, then lays out the picture-in-picture |
-| **HD camera + analog DVR** | Finds which DVR recording belongs to which flight and syncs it to the frame |
-| **HD camera + analog DVR + stickcam** | All of the above in one go |
-| **Analog DVR + stickcam** · no HD camera | Lines up the stickcam with the DVR, if your goggles record sound (microphone required) |
-
 - **HD camera:** DJI Action 2, GoPro, any camera on the quad.
 - **Stickcam:** any camera filming your hands on the radio.
-- **Analog DVR:** any analog goggles, NTSC or PAL.
+- **Analog DVR:** any resolution and framerate, NTSC or PAL.
 
-Digital goggles' own recordings (DJI, Walksnail, HDZero) aren't synced yet, but your HD and stickcam footage are.
+## How it works - the magic that'll save you hours of manual work
 
-## How it works
-
-**Stickcam → sound matching.** The panel slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound: talking or clapping before takeoff will help it identify clips.
+**Stickcam → sound matching.** The panel slides the stickcam's soundtrack over the HD clip's until they line up, like Shazam. All it needs is both cameras recording sound: talking or clapping before takeoff will help it identify clips even better.
 
 **Analog DVR → a few signals combined:**
 - **ARMED:** the frame where Betaflight's ARMED message appears, lined up with the moment the props spin up in the HD sound. That's what syncs it to the frame. *Needs the stock OSD font, see [Analog OSD font](#analog-osd-font).*
@@ -37,13 +26,12 @@ Digital goggles' own recordings (DJI, Walksnail, HDZero) aren't synced yet, but 
 - **Clocks and file numbers:** the recording times and numbering in the files keep flights in order and pair them quickly.
 - **Goggles mic:** if your goggles record sound, it helps pair the flights too.
 
-A flight synced on weaker signals is marked **check by eye**, so you know to look at it.
-
 <p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: the Flights tab, one line per flight with its HD, stickcam and DVR clips"></p>
 
 ## Analog OSD font
 
-The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR picture, so your quad needs Betaflight's **stock OSD font**. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. Custom fonts and the other presets draw the letters differently, and arming won't be detected.
+The panel finds the moment you arm by reading Betaflight's **ARMED** message in the DVR, your quad needs Betaflight's **stock OSD font** for FPV Sync to detect it properly. In Betaflight Configurator, open **OSD → Font Manager**: the font preset should be **Default**. 
+Custom fonts and the other presets draw the letters differently, and arming won't be detected.
 
 <p align="center">
   <img src="osd-font-default.png" width="430" alt="Betaflight Configurator, OSD Font Manager: font preset Default">
@@ -51,12 +39,72 @@ The panel finds the moment you arm by reading Betaflight's **ARMED** message in 
 </p>
 <p align="center"><sub>Left: Betaflight Configurator → OSD → Font Manager, preset <b>Default</b>. Right: the stock font as it looks in the DVR recording.</sub></p>
 
-## What you need
+## Use
+
+Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
+
+1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue.
+2. **Select the clips** in the timeline (Ctrl+A for everything).
+3. **Say what each camera is.** The panel lists the cameras in your selection grouped by resolution, (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it. If you use the same camera for Stickcam and HD footage, set it to a different resolution and FPV Sync will detect both as different groups that you can then assign to HD and Stickcam.
+4. **Sound button** : decides whether that camera's sound stays in the timeline or not (the DVR's is removed by default). FPV Sync uses the sound signals anyhow for Matching and Syncing.
+5. Click **Start**, at the bottom of the panel.
+
+<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a speaker button, and Start at the bottom"></p>
+
+### Match & Sync
+
+The killer feature : Throw your HD, stickcam and DVR clips in a sequence (their order and placement don't matter), select them all and Start. It Matches and Syncs all of them and place them in recording order. Footage without a match stays in its place in time, so DVR-only or HD-only clips are easy to find.
+
+Clips you didn't select (other cameras, B-roll) stay untouched.
+
+### Sync
+
+For flights you've already paired by hand: drop each stickcam or DVR clip roughly over its HD footage, select them and Start. Each clip is synced to the HD footage it overlaps. Only the selected flights are touched.
+
+### PiP Layout
+
+Set up camera placement presets and apply them in one click. For each camera, pick:
+- **Fill frame:** covers the whole frame (the background, usually the HD).
+- **Fit frame:** as wide (or tall) as the frame, whole.
+- **Free:** any size, its width in pixels.
+- **None:** Unused, if your preset doesn't use a type of camera.
+
+Set it up in the preview, which has the shape of your sequence:
+- **Drag a box** to move it, and **a corner** to resize it in **Free** mode
+- It **snaps** to the frame's edges, center lines and other cameras, (hold **Alt** to place it freely).
+
+<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Reel 9:16 + Stickcam on a 1080×1920 sequence: HD on top, the stickcam in the middle (cropped, turned 180°), the DVR at the bottom; the stickcam is being dragged and snaps between the other two"></p>
+
+**Crop & rotate** opens a still of that camera's footage for fine adjustments.
+
+<p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
+
+Save a layout as a **preset** to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized.
+
+### While it runs
+
+- Every **first run on a session** has to read the footage and it's heavily disk speed dependant. I'm editing solely on HDD's and a solid day of flying (80Go of footage) takes 5-6min to sync (15+ flights). After that the analysis is cached and re-runs take seconds.
+- **Click on any clip** to jump to it in the timeline or select one clip in the timeline to highlight it in FPV Sync.
+- Your selection is locked in when you press Start, so you can click around the timeline while it runs.
+- **Skip** a file that's wasting time at any point while the analysis runs: whatever it was doing on that file stops, and the file is left in recording order. Changed your mind? Click undo and it's processed again.
+- **Stop** the whole process anytime: the first click stops reading new footage and lines up what's already analysed. A second click cancels everything, and nothing in the sequence changes.
+
+### After processing
+
+Three tabs pop:
+- **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
+- **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
+- **Report:** only what needs your attention, grouped by problem, explained once: synced but worth a look, then not synced, then notes.
+
+<p align="center"><img src="panel-hover.png" width="480" alt="The Files tab after a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
+
+<p align="center"><img src="panel-report.png" width="480" alt="The Report tab: three DVR clips whose clocks didn't line up with the session, each synced anyway by motion or the goggles mic"></p>
+
+## Requirements
 
 - **Windows 10 or 11** with **Premiere Pro 2022 or newer**
 - **Python 3.10+**: <https://www.python.org/downloads/> (tick **"Add python.exe to PATH"** in the installer)
 - **ffmpeg**: easiest is to open a terminal and run `winget install Gyan.FFmpeg`
-- Optional: an NVIDIA graphics card makes reading 4K footage faster. Without one it still works.
 
 Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggles shows ARMED, the panel learns how its DVR draws the OSD and remembers it.
 
@@ -76,83 +124,6 @@ Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggl
 **Updating:** download the newest release ZIP and run `install.bat` again. The analysis cache and your settings are kept, so footage it has already read stays fast.
 **Removing:** run `uninstall.bat`.
 
-## Use
-
-Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
-
-1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, with a one-line reminder of what to do underneath (hover it for more).
-2. **Select the clips** in the timeline (Ctrl+A for everything).
-3. **Say what each camera is.** The panel lists the cameras in your selection, read from the files themselves (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), and you set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it.
-   Every camera also gets a **speaker button**: it only decides whether that camera's sound stays in the timeline (the DVR's is removed by default). Matching uses the sound either way: if your goggles record through a mic, the panel notices it on its own and uses it to match the flights.
-4. Click **Start**, at the bottom of the panel. Next to it, **Ready** sums up what will be processed, or it says what's missing (and the setting to fix is outlined).
-
-<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a speaker button, and Start at the bottom"></p>
-
-### Match & Sync
-
-Put your HD, stickcam and DVR clips in a sequence (their order and placement don't matter), select them and Start. Each stickcam clip is lined up with its HD clip by sound, each DVR is matched to its flight and synced, and everything is laid out in recording order, 30 s apart, right where your selection was. Footage without a match stays in its place in time, so DVR-only or HD-only clips are easy to find.
-
-Clips you didn't select (other cameras, B-roll) are never changed. If the synced flights need more room, the clips after them are pushed later.
-
-### Sync
-
-For flights you've already paired by hand: drop each stickcam or DVR clip roughly over its HD footage, select them and Start. Each clip is synced to the HD footage it overlaps. Only the selected flights are touched.
-
-### PiP Layout
-
-Resizes the selected clips and moves them to their spot, all in one go. For each camera, pick:
-- **Fill frame:** covers the whole frame (the background, usually the HD).
-- **Fit frame:** as wide (or tall) as the frame, whole.
-- **Free:** any size, its width in pixels.
-- **None:** left as it is.
-
-Then set it up in the preview, which has the shape of your sequence:
-- **Drag a box** to move it, and **a corner** to resize it. A Fit frame box's free sides crop it instead.
-- It **snaps** to the frame's edges and centre lines and to the other cameras, even the ones not in your selection (hold **Alt** to place it freely). Pink lines show what it's lined up with.
-- A box dragged into a gap between two others fills it **to the pixel**: no thin line of background between them in the export.
-
-By default the HD fills the frame and the DVR is 970 px wide whatever its resolution.
-
-<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Reel 9:16 + Stickcam on a 1080×1920 sequence: HD on top, the stickcam in the middle (cropped, turned 180°), the DVR at the bottom; the stickcam is being dragged and snaps between the other two"></p>
-
-**Crop & rotate** (per camera, off until you need it) opens a still of that camera's footage: drag the crop window on it and turn it a quarter at a time. Fit and Fill work on what's left after the crop. **Symmetric** and **Keep shape** are remembered for each camera.
-
-<p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
-
-Save a layout as a **preset** (the ⋯ menu: Save as, Rename, Delete) to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized. Move a box away and back to where the preset has it, and the preset is no longer shown as modified.
-
-Match & Sync and Sync have a **PiP Layout** line with a tickbox: ticked, the layout is applied right after syncing. It sums up the layout on one line; **Edit** opens it. The settings are shared and remembered.
-
-### While it runs, and after
-
-While it runs, each camera gets its own progress line (HD, DVR, stickcam) with what it's doing and on which file, and every file is listed below with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on.
-
-When it's done, three tabs:
-- **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
-- **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
-- **Report:** only what needs your attention, grouped by problem, explained once: synced but worth a look, then not synced, then notes.
-
-<p align="center"><img src="panel-hover.png" width="480" alt="The Files tab after a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
-
-<p align="center"><img src="panel-report.png" width="480" alt="The Report tab: three DVR clips whose clocks didn't line up with the session, each synced anyway by motion or the goggles mic"></p>
-
-**Click a line** to jump the playhead to that clip in the timeline. The other way round works too: select one clip in the timeline and its line is highlighted.
-
-**Skip** a file that's wasting time (the skip button on its row), at any point while the analysis runs: whatever it was doing on that file stops, and the file is left in recording order. Changed your mind? Click undo and it's processed again.
-
-Your selection is locked in when you press Start, so you can click around the timeline while it runs.
-
-**Stop** on the progress line: the first click stops reading new footage and lines up what's already analysed. A second click cancels everything, and nothing in the sequence changes.
-
-The **first run on a session** has to read the footage: expect a few minutes for a day of flying on a hard drive. After that the analysis is cached and re-runs take seconds.
-
-## Tips for the stickcam
-
-The stickcam is lined up by sound, so it helps if both cameras hear the same thing just before takeoff:
-- Start both cameras, then **say something or clap 2–3 times with uneven gaps**, next to the quad, within about 30 s.
-- **Say something different each pack** ("pack 4, day 1"). If you always say exactly the same thing, a clip can match another pack's just as well.
-- Steady sounds (wind, a constant motor whine) and music with a regular beat don't help.
-
 ## Troubleshooting
 
 - **FPV Sync isn't under Window → Extensions** (Premiere's top menu bar): run `install.bat` again and restart Premiere.
@@ -161,5 +132,3 @@ The stickcam is lined up by sound, so it helps if both cameras hear the same thi
 - **No ARMED found on any DVR clip:** check that the ARMED message is on in your Betaflight OSD and that you fly the **stock OSD font** (preset **Default**, see [OSD font](#analog-osd-font)): custom fonts aren't recognised.
 - **A flight is off or unmatched:** very loud places (race events, wind) can hide the prop sound. Those flights stay unmatched or get a **check by eye** mark; sync them by hand or with **Sync**.
 - **Something else:** `%APPDATA%\Adobe\CEP\extensions\fpvsync\panel_log.txt` shows what the panel asked Premiere to do, and `timing_log.jsonl` next to it shows what each run did.
-
-Windows only (it hasn't been tried on macOS).
