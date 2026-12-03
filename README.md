@@ -39,7 +39,7 @@ Digital goggles' own recordings (DJI, Walksnail, HDZero) aren't synced yet, but 
 
 A flight synced on weaker signals is marked **check by eye**, so you know to look at it.
 
-<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: HD, stickcam and DVR footage side by side, each file with the steps that matched it"></p>
+<p align="center"><img src="panel.png" width="480" alt="The FPV Sync panel after matching a session: the Flights tab, one line per flight with its HD, stickcam and DVR clips"></p>
 
 ## Analog OSD font
 
@@ -80,13 +80,13 @@ Footage: see [What it syncs](#what-it-syncs). The first time a new kind of goggl
 
 Open the panel from Premiere's **top menu bar: Window → Extensions → FPV Sync**.
 
-1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, and its instructions show underneath.
+1. **Pick an action** at the top: **Match & Sync**, **Sync** or **PiP Layout**. The picked one turns blue, with a one-line reminder of what to do underneath (hover it for more).
 2. **Select the clips** in the timeline (Ctrl+A for everything).
 3. **Say what each camera is.** The panel lists the cameras in your selection, read from the files themselves (for example *Orqa DVR*, *DJI Action 2*, *GoPro HERO5 Session*), and you set each one to **HD**, **Stickcam**, **DVR** or **None**. It remembers your choice for that camera, so next time it's already filled in. The list follows your selection as you change it.
-   Every camera also gets a **Sound kept / Sound removed** button: it only decides whether that camera's sound stays in the timeline (the DVR's is removed by default). Matching uses the sound either way: if your goggles record through a mic, the panel notices it on its own and uses it to match the flights.
-4. Click **Start**.
+   Every camera also gets a **speaker button**: it only decides whether that camera's sound stays in the timeline (the DVR's is removed by default). Matching uses the sound either way: if your goggles record through a mic, the panel notices it on its own and uses it to match the flights.
+4. Click **Start**, at the bottom of the panel. Next to it, **Ready** sums up what will be processed, or it says what's missing (and the setting to fix is outlined).
 
-<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a Sound kept / Sound removed button"></p>
+<p align="center"><img src="panel-cameras.png" width="480" alt="The three actions, then the cameras in the selection: Orqa DVR, DJI Action 2 and a GoPro stickcam, each with its role and a speaker button, and Start at the bottom"></p>
 
 ### Match & Sync
 
@@ -100,27 +100,45 @@ For flights you've already paired by hand: drop each stickcam or DVR clip roughl
 
 ### PiP Layout
 
-Resizes the selected clips and moves them to their spot, all in one go. For each camera, pick **Unchanged**, **Fill frame**, **Fit frame** or a **Width** in pixels, and drag its box in the preview: it snaps to the corners, the middle of each edge, or the centre. By default the HD stays as it is and the DVR is 970 px wide whatever its resolution.
+Resizes the selected clips and moves them to their spot, all in one go. For each camera, pick:
+- **Fill frame:** covers the whole frame (the background, usually the HD).
+- **Fit frame:** as wide (or tall) as the frame, whole.
+- **Free:** any size, its width in pixels.
+- **None:** left as it is.
 
-<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Corner: HD unchanged, stickcam bottom-left cropped and turned 180°, DVR bottom-right 970 px wide"></p>
+Then set it up in the preview, which has the shape of your sequence:
+- **Drag a box** to move it, and **a corner** to resize it. A Fit frame box's free sides crop it instead.
+- It **snaps** to the frame's edges and centre lines and to the other cameras, even the ones not in your selection (hold **Alt** to place it freely). Pink lines show what it's lined up with.
+- A box dragged into a gap between two others fills it **to the pixel**: no thin line of background between them in the export.
 
-**Crop & rotate** (per camera, off until you need it) opens a still of that camera's footage: drag the crop window on it and turn it a quarter at a time. Fit and Fill work on what's left after the crop, and a cropped box sits flush against its corner.
+By default the HD fills the frame and the DVR is 970 px wide whatever its resolution.
+
+<p align="center"><img src="panel-pip.png" width="480" alt="PiP Layout with the preset Reel 9:16 + Stickcam on a 1080×1920 sequence: HD on top, the stickcam in the middle (cropped, turned 180°), the DVR at the bottom; the stickcam is being dragged and snaps between the other two"></p>
+
+**Crop & rotate** (per camera, off until you need it) opens a still of that camera's footage: drag the crop window on it and turn it a quarter at a time. Fit and Fill work on what's left after the crop. **Symmetric** and **Keep shape** are remembered for each camera.
 
 <p align="center"><img src="panel-crop.png" width="480" alt="The Crop & rotate popup on a stickcam still: turned 180° so the radio reads the right way up, cropped to the hands and the radio"></p>
 
-Save a layout as a **preset** (the ⋯ menu: Save as, Rename, Delete) to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized.
+Save a layout as a **preset** (the ⋯ menu: Save as, Rename, Delete) to reuse it. Presets keep sizes relative to the sequence, so a preset made on a 4K sequence works on a 1080p one; the sequence itself is never resized. Move a box away and back to where the preset has it, and the preset is no longer shown as modified.
 
-Match & Sync and Sync have a **PiP Layout** tickbox that does the same right after syncing. The settings are shared and remembered.
+Match & Sync and Sync have a **PiP Layout** line with a tickbox: ticked, the layout is applied right after syncing. It sums up the layout on one line; **Edit** opens it. The settings are shared and remembered.
 
-### While it runs
+### While it runs, and after
 
-The progress bar shows the percentage and the time so far. Below it, every file is listed in its column (one per kind of camera) with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes. The counters on top show how many were matched and synced, and how many have no match.
+While it runs, each camera gets its own progress line (HD, DVR, stickcam) with what it's doing and on which file, and every file is listed below with each step as it happens: **ARMED** found, **props** heard, matched by **clock** or **motion**, lined up by **sound**, and so on.
 
-<p align="center"><img src="panel-hover.png" width="480" alt="After a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
+When it's done, three tabs:
+- **Flights:** one line per flight, with what was matched with what. Split recordings show as "A + B".
+- **Files:** every file in its column, with its steps. Green means it worked, yellow is worth a look, red means a clip was left unsynced. **Hover** a yellow or red step to see what happened and the usual causes.
+- **Report:** only what needs your attention, grouped by problem, explained once: synced but worth a look, then not synced, then notes.
 
-**Click a file** to jump the playhead to it in the timeline. The other way round works too: select one clip in the timeline and its file is highlighted in the list.
+<p align="center"><img src="panel-hover.png" width="480" alt="The Files tab after a run: HD, stickcam and DVR columns, and the card shown when hovering a yellow clock step: Clocks didn't line up, the usual causes, and how the clip was synced anyway"></p>
 
-**Skip** a file that's wasting time (the ⏭ button on its row), at any point while the analysis runs: whatever it was doing on that file stops, and the file is left in recording order. Changed your mind? Click undo and it's processed again.
+<p align="center"><img src="panel-report.png" width="480" alt="The Report tab: three DVR clips whose clocks didn't line up with the session, each synced anyway by motion or the goggles mic"></p>
+
+**Click a line** to jump the playhead to that clip in the timeline. The other way round works too: select one clip in the timeline and its line is highlighted.
+
+**Skip** a file that's wasting time (the skip button on its row), at any point while the analysis runs: whatever it was doing on that file stops, and the file is left in recording order. Changed your mind? Click undo and it's processed again.
 
 Your selection is locked in when you press Start, so you can click around the timeline while it runs.
 
