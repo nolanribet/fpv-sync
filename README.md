@@ -10,6 +10,8 @@
 
 A Premiere Pro panel that syncs your **HD camera** footage, your **stickcam** and your **analog FPV DVR** recordings, then lays out the picture-in-picture for you. Drop a whole session in the timeline at once: it works out which clips belong to which flight and syncs them to the frame.
 
+> **DaVinci Resolve (Windows, free or Studio):** see **[README_RESOLVE.md](README_RESOLVE.md)** for the install guide (in French).
+
 ## What it syncs
 
 - **HD camera:** DJI Action 2, GoPro, any camera on the quad.

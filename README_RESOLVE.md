@@ -26,36 +26,114 @@ picture-in-picture.
   presets que le panneau Premiere (le fichier de réglages est le même format, et l'installeur reprend vos presets).
   Pas d'éditeur glisser-déposer : on règle les valeurs dans la fenêtre.
 
-## Prérequis
+## Installation pas à pas (Windows)
 
-- **Windows 10 ou 11**, **DaVinci Resolve 18.5 ou plus récent** (gratuit ou Studio)
-- **Python 3.10+ 64 bits** : <https://www.python.org/downloads/> — cochez **« Add python.exe to PATH »** et gardez
-  **« tcl/tk and IDLE »** coché (c'est la fenêtre de la version gratuite)
-- **ffmpeg** : dans un terminal, `winget install Gyan.FFmpeg`
-- La **police OSD Betaflight par défaut** pour la détection d'ARMED : voir [Analog OSD font](README.md#analog-osd-font)
+Comptez 10 à 15 minutes la première fois. Toutes les commandes se tapent dans l'**Invite de commandes** : touche
+Windows, tapez `cmd`, Entrée.
 
-NumPy est la seule bibliothèque Python nécessaire (pas d'OpenCV) : l'installeur s'en occupe.
+### Étape 0 — Ce qu'il vous faut
 
-## Installation
+- **Windows 10 ou 11** (64 bits)
+- **DaVinci Resolve 18.5 ou plus récent**, gratuit ou Studio, déjà installé
+- Pour que l'ARMED soit détecté : la **police OSD Betaflight par défaut** (voir [Analog OSD font](README.md#analog-osd-font))
 
-1. Téléchargez la dernière release et dézippez-la n'importe où.
-2. Installez Python et ffmpeg si besoin (ci-dessus).
-3. Double-cliquez **`install_resolve.bat`**. Il :
-   - trouve Python, vérifie la version (3.10+, 64 bits) et installe `numpy` (`requirements.txt`) ;
-   - copie FPV Sync dans `%APPDATA%\FPV Sync\` (moteur d'analyse, module Resolve, et un dossier `data\` pour le
-     cache et vos réglages) ;
-   - reprend, si le panneau Premiere est installé, ce qu'il a appris (caméras, presets PiP, cache d'analyse) ;
-   - ajoute l'entrée de menu dans
-     `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\FPV Sync.py` ;
-   - vérifie ffmpeg.
+### Étape 1 — Récupérer FPV Sync
 
-   Lisez ce qu'il affiche : une ligne **[!!]** dit ce qui manque.
-   Pour tous les utilisateurs du PC : `install_resolve.bat -AllUsers` en administrateur (menu dans
-   `%PROGRAMDATA%\Blackmagic Design\DaVinci Resolve\Fusion\Scripts\Utility\`).
-4. Redémarrez DaVinci Resolve.
+La version Resolve est sur la branche **`resolve-port`** du dépôt (la page d'accueil GitHub montre la branche `main`,
+qui ne l'a pas encore).
 
-**Mise à jour** : relancez `install_resolve.bat` avec la nouvelle release (réglages et cache gardés).
-**Désinstallation** : `uninstall_resolve.bat` (garde `data\`), ou `uninstall_resolve.bat purge` pour tout effacer.
+- **Sans git** : téléchargez
+  <https://github.com/nolanribet/fpv-sync/archive/refs/heads/resolve-port.zip>, puis clic droit sur le ZIP →
+  **Extraire tout…**, n'importe où (par exemple `Documents\fpv-sync`).
+- **Avec git** :
+  ```bat
+  git clone -b resolve-port https://github.com/nolanribet/fpv-sync.git
+  ```
+
+Le dossier obtenu doit contenir `install_resolve.bat`, et les dossiers `fpvsync` et `resolve`.
+
+### Étape 2 — Installer Python
+
+1. Téléchargez **Python 3.12** (ou toute version 3.10+) **64 bits** : <https://www.python.org/downloads/windows/>
+   → *Windows installer (64-bit)*.
+2. Lancez l'installeur. **Avant de cliquer sur Install Now**, cochez en bas **« Add python.exe to PATH »**.
+3. Si vous passez par *Customize installation*, gardez **« tcl/tk and IDLE »** coché : c'est ce qui affiche la fenêtre
+   FPV Sync dans Resolve gratuit.
+4. Vérifiez dans l'Invite de commandes :
+   ```bat
+   python --version
+   ```
+   Doit afficher `Python 3.1x.x`. Si Windows ouvre le Microsoft Store à la place, Python n'est pas dans le PATH :
+   relancez l'installeur Python → *Modify* → cochez *Add Python to environment variables*.
+
+Inutile d'installer NumPy à la main (pas d'OpenCV non plus) : l'installeur s'en charge à l'étape 4.
+
+### Étape 3 — Installer ffmpeg
+
+```bat
+winget install Gyan.FFmpeg
+```
+
+Fermez puis rouvrez l'Invite de commandes et vérifiez :
+
+```bat
+ffmpeg -version
+```
+
+Si la commande est inconnue, redémarrez le PC (Windows ne relit le PATH qu'au redémarrage de session).
+
+### Étape 4 — Lancer l'installeur FPV Sync
+
+1. **Fermez DaVinci Resolve.**
+2. Dans le dossier de l'étape 1, double-cliquez **`install_resolve.bat`**.
+   Si Windows affiche « Windows a protégé votre ordinateur » : **Informations complémentaires → Exécuter quand même**.
+3. Lisez ce qui s'affiche. Tout doit être en **[ok]** :
+   ```
+   [ok] Python 3.12.x with numpy: C:\Users\...\python.exe
+   [ok] FPV Sync copied to C:\Users\...\AppData\Roaming\FPV Sync
+   [ok] Menu entry added: ...\Fusion\Scripts\Utility\FPV Sync.py
+   [ok] ffmpeg found: ...
+   ```
+   Une ligne **[!!]** dit ce qui manque : corrigez-le (étapes 2 ou 3) et relancez `install_resolve.bat`.
+
+Ce que fait l'installeur :
+- installe `numpy` pour votre Python (`requirements.txt`) et note le chemin de ce Python ;
+- copie FPV Sync dans `%APPDATA%\FPV Sync\` : `engine\` (l'analyse), `fpvsync_resolve\` (le module Resolve),
+  `data\` (cache d'analyse, caméras mémorisées, presets PiP, journaux) ;
+- reprend ce que le panneau Premiere a déjà appris, s'il est installé (caméras, presets, cache) ;
+- ajoute le script de menu dans
+  `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Utility\FPV Sync.py`.
+
+Pour tous les comptes Windows du PC : clic droit sur l'Invite de commandes → *Exécuter en tant qu'administrateur*,
+allez dans le dossier, puis `install_resolve.bat -AllUsers`.
+
+### Étape 5 — Vérifier dans Resolve
+
+1. Ouvrez DaVinci Resolve et un projet (un projet vide suffit).
+2. Menu du haut : **Workspace → Console**, onglet **Py3**. Si un message dit que Python n'est pas installé, voir
+   [Dépannage](#dépannage).
+3. Menu du haut : **Workspace → Scripts → FPV Sync**. La fenêtre FPV Sync s'ouvre (celle de Resolve, ou une fenêtre
+   Windows séparée en version gratuite).
+4. Si un message parle de Python ou de ffmpeg en bas de la fenêtre, reprenez l'étape 2 ou 3.
+
+C'est installé. Passez à [Utilisation](#utilisation), puis faites une fois la
+[calibration du PiP](#vérification-de-la-première-installation-calibration-du-pip).
+
+### Sans passer par le menu de Resolve
+
+Utile si le menu Scripts ne marche pas : la fenêtre seule, qui écrit un fichier FCPXML à importer.
+
+```bat
+cd /d "%APPDATA%\FPV Sync"
+python -m fpvsync_resolve --gui
+```
+
+### Mise à jour et désinstallation
+
+- **Mettre à jour** : récupérez la nouvelle version (étape 1), relancez `install_resolve.bat`. Réglages et cache sont
+  gardés.
+- **Désinstaller** : `uninstall_resolve.bat` (garde `%APPDATA%\FPV Sync\data`), ou `uninstall_resolve.bat purge`
+  pour tout effacer.
 
 ## Utilisation
 
