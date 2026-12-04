@@ -17,10 +17,14 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# what the runs write (cache, learnt settings, logs): next to the script, or in FPVSYNC_DATA when that is set
+# (the DaVinci Resolve install keeps the script in one place and its data in a writable folder)
+DATA = os.environ.get("FPVSYNC_DATA") or HERE
+os.makedirs(DATA, exist_ok=True)
 TEMPLATE = os.path.join(HERE, "armed_template.npy")            # ARMED as an NTSC camera draws it
 TEMPLATE_PAL = os.path.join(HERE, "armed_template_pal.npy")    # ... and a PAL one (shorter letters)
 DISARMED_S = os.path.join(HERE, "disarmed_s.npy")    # the "S" of DISARMED, the letter right before its "ARMED"
-CACHE = os.path.join(HERE, "detect_cache.json")
+CACHE = os.path.join(DATA, "detect_cache.json")
 PROPS = "props4"                 # cache key; bump when the prop detector changes
 ARMED = "armed6"                 # cache key; bump when the ARMED detector changes (6: DISARMED is not ARMED, box 48 px wider left)
 TICKS = 254016000000            # Premiere ticks per second
@@ -58,7 +62,7 @@ ARM_RUN_S = 0.115               # ARMED this long in a row confirms it (7 frames
 ARM_SX = tuple(round(0.85 + 0.025 * k, 3) for k in range(17))     # template widths tried: 85 % .. 125 %
 ARM_LEARN_MIN = 0.65            # a DVR's width is remembered only from an ARMED this clear
 ARM_FLAT_SD = 1.5               # flat picture (black, no signal) can't score: per-pixel contrast floor
-KINDS_FILE = os.path.join(HERE, "dvr_kinds.json")
+KINDS_FILE = os.path.join(DATA, "dvr_kinds.json")
 ORQA_COMBOS = ((0, 1.0), (1, 1.0))            # (template: 0 NTSC / 1 PAL, width): the Orqa's own
 ALL_COMBOS = tuple((t_, sx) for t_ in (0, 1) for sx in ARM_SX)
 ARMED_ANY = "armed7"            # cache key for DVRs other than Orqa (Orqa keeps ARMED: same results)
@@ -960,7 +964,7 @@ def drive_speed(paths, max_age_h=24):
     if not files:
         return None
     drive = os.path.splitdrive(os.path.abspath(files[0]))[0].upper() or "?"
-    store = os.path.join(HERE, "disk_speed.json")
+    store = os.path.join(DATA, "disk_speed.json")
     try:
         known = json.load(open(store))
     except Exception:
@@ -1490,7 +1494,7 @@ def process_xml(xml_path, dvr_re, act_re, lead, prior_window, verbose):
 
 
 # ------------------------------------------------- matching DVR <-> HD
-SIG_DIR = os.path.join(HERE, "cache")
+SIG_DIR = os.path.join(DATA, "cache")
 MOTION_T0, MOTION_DUR, MOTION_HZ = 3.0, 15.0, 60.0   # motion compared over 15 s from 3 s after the cue
 MATCH_TAU = 0.2                                       # weakest motion score accepted as a match
 WEAK_SCORE = 0.3                                      # below this, look for a later ARMED too
@@ -1684,7 +1688,7 @@ def file_number(path):
 
 
 ROLES = {}                 # path -> "dvr" | "hd" | "stick" | "leave", from the panel's camera picker
-ROLES_FILE = os.path.join(HERE, "camera_roles.json")      # camera group key -> role, remembered
+ROLES_FILE = os.path.join(DATA, "camera_roles.json")      # camera group key -> role, remembered
 
 
 def is_dvr(path, dvr_re):
@@ -2412,7 +2416,7 @@ def listen_further(path):
                                  lambda: detect_prop_onsets(path, start=a, dur=75 - a))]
 
 
-MACHINE = os.path.join(HERE, "machine.json")
+MACHINE = os.path.join(DATA, "machine.json")
 
 
 def machine_pace():
@@ -4289,7 +4293,7 @@ def process_job(job_path, out_path):
                "files": len(job.get("paths") or job.get("clips") or []),
                "total_s": round(time.time() - TIMING["t0"], 1), "disk_MBps": TIMING.get("disk_MBps"),
                "progress": TIMING["progress"], "steps": TIMING["steps"]}
-        with open(os.path.join(HERE, "timing_log.jsonl"), "a", encoding="utf-8") as fh:
+        with open(os.path.join(DATA, "timing_log.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec) + "\n")
     except Exception:
         pass

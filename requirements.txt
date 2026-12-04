@@ -1,0 +1,3 @@
+numpy>=1.23
+# ffmpeg / ffprobe are programs, not Python packages: winget install Gyan.FFmpeg
+# tkinter comes with the python.org installer (keep "tcl/tk and IDLE" ticked)
